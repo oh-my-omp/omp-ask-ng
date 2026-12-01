@@ -36,16 +36,18 @@ describe("native plugin settings", () => {
 		await expect(readReadabilityJudge({ cwd })).rejects.toBeInstanceOf(SettingsError);
 	});
 
-	it("preserves the host's first-readable-file precedence", async () => {
+	it("reads project overrides only from .omp and falls back to the default when that file is malformed", async () => {
 		await mkdir(join(cwd, ".claude"));
 		await Bun.write(
 			join(cwd, ".claude/plugin-overrides.json"),
 			JSON.stringify({ settings: { "omp-ask-ng": { "readability.judge": false } } }),
 		);
-		await override({ "readability.judge": true });
+		await override({});
 		expect(await readReadabilityJudge({ cwd })).toBe(true);
-		await Bun.write(join(cwd, ".omp/plugin-overrides.json"), "{");
+		await override({ "readability.judge": false });
 		expect(await readReadabilityJudge({ cwd })).toBe(false);
+		await Bun.write(join(cwd, ".omp/plugin-overrides.json"), "{");
+		expect(await readReadabilityJudge({ cwd })).toBe(true);
 	});
 
 	it("renders the diagnostic in the current language", () => {
