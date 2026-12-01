@@ -22,7 +22,7 @@ import { ensureTernPlugin, ternNotice } from "./src/tern-setup.ts";
 function sessionJudge(ctx: ExtensionContext): NoulJudge | undefined {
 	const session = AgentRegistry.global()
 		.list()
-		.find((ref) => ref.session?.sessionManager === ctx.sessionManager)?.session;
+		.find((ref) => ref.session != null && isLocalAgentSession(ref.session) && ref.session.sessionManager === ctx.sessionManager)?.session;
 	if (session == null || !isLocalAgentSession(session)) return undefined;
 	const chain = resolveJudge({
 		settings: session.settings,
