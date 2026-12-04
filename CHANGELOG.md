@@ -5,6 +5,9 @@
 ### Changed
 
 - Treat blank optional `ask` arguments as omitted; keep blank required arguments refused and reject empty array items with their paths. Do not use empty values to provide required options or brief fields.
+- The `ask` card in Tern's omp view is now the host's own ask card, answer rows included; the plugin no longer draws its body there
+- The `ask` card in omp's classic terminal now starts with a head row (status, `Ask`, the first question and the question count), folds long answers and notes until expanded, and shows the no-answer and timeout lines in the omomp language
+- The Tern stylesheet that puts each option line under the option's name now selects only the host's `data-role` attributes, not Tern's internal `sf-*` classes
 
 ### Fixed
 
