@@ -5,9 +5,15 @@
 ### Changed
 
 - Treat blank optional `ask` arguments as omitted; keep blank required arguments refused and reject empty array items with their paths. Do not use empty values to provide required options or brief fields.
+- The `ask` card in Tern's omp view is now the host's own ask card, answer rows included; the plugin no longer draws its body there
+- The `ask` card in omp's classic terminal now starts with a head row (status, `Ask`, the first question and the question count), folds long answers and notes until expanded, and shows the no-answer and timeout lines in the omomp language
+- The Tern stylesheet that puts each option line under the option's name now selects only the host's `data-role` attributes, not Tern's internal `sf-*` classes
 
 ### Fixed
 
+- Fixed a rejected `ask` showing in Tern's omp view as an empty card with no reason: the card now shows the rejection text
+- Fixed the classic-terminal `ask` head counting the characters of `questions` as questions when the model sent them as a string instead of a list
+- Fixed the answer rows on the classic-terminal `ask` card showing a blank where the check mark belongs
 - Fixed `evidence_files` showing a picture or other non-text file as 40 numbered lines of raw bytes on the ask card: a picture now appears as the image itself under its path, and any other non-text file—including files ending inside a UTF-8 character or containing an invalid UTF-8 sequence—shows its path with `not a text file` and no lines
 
 ## [0.4.1] - 2026-11-26
