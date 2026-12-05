@@ -53,7 +53,6 @@ export function answeredResult(
 export function rejectedResult(problems: readonly string[]): AgentToolResult<AskToolDetails> {
 	return {
 		content: [{ type: "text", text: `ask rejected:\n${problems.map((problem) => `- ${problem}`).join("\n")}` }],
-		details: { answers: [] },
 		isError: true,
 	};
 }

@@ -11,6 +11,9 @@
 
 ### Fixed
 
+- Fixed a rejected `ask` showing in Tern's omp view as an empty card with no reason: the card now shows the rejection text
+- Fixed the classic-terminal `ask` head counting the characters of `questions` as questions when the model sent them as a string instead of a list
+- Fixed the answer rows on the classic-terminal `ask` card showing a blank where the check mark belongs
 - Fixed `evidence_files` showing a picture or other non-text file as 40 numbered lines of raw bytes on the ask card: a picture now appears as the image itself under its path, and any other non-text file—including files ending inside a UTF-8 character or containing an invalid UTF-8 sequence—shows its path with `not a text file` and no lines
 
 ## [0.4.1] - 2026-11-26
