@@ -4,7 +4,6 @@ import { type JSX, type JSXNode, jsx, nativeRendering } from "@oh-my-pi/pi-tui";
 import { replaceTabs } from "@oh-my-pi/pi-tui/text/width";
 import { sanitizeText } from "@oh-my-pi/pi-utils";
 import { tr } from "../omomp-shared/i18n.ts";
-import type { AskParamsWire } from "./schema.ts";
 
 type Answer = AskToolDetails["answers"][number];
 type Note = NonNullable<AskToolDetails["notes"]>[number];
@@ -49,9 +48,20 @@ function statusGlyph(outcome: Outcome): JSXNode {
 	}
 }
 
-function summary(result: AgentToolResult<AskToolDetails>, args: AskParamsWire | undefined): string {
-	const asked = args?.questions ?? [];
-	const first = asked[0]?.question ?? answered(result)[0]?.question ?? "";
+function questionText(entry: unknown): string | undefined {
+	return typeof entry === "object" && entry !== null && "question" in entry && typeof entry.question === "string"
+		? entry.question
+		: undefined;
+}
+
+function askedQuestions(args: unknown): readonly (string | undefined)[] {
+	if (typeof args !== "object" || args === null || !("questions" in args) || !Array.isArray(args.questions)) return [];
+	return args.questions.map(questionText);
+}
+
+function summary(result: AgentToolResult<AskToolDetails>, args: unknown): string {
+	const asked = askedQuestions(args);
+	const first = asked[0] ?? answered(result)[0]?.question ?? "";
 	const count = Math.max(asked.length, answered(result).length);
 	const question = oneLine(first);
 	if (count < 2) return question;
@@ -59,7 +69,7 @@ function summary(result: AgentToolResult<AskToolDetails>, args: AskParamsWire | 
 	return question === "" ? more : `${question} · ${more}`;
 }
 
-function headRow(result: AgentToolResult<AskToolDetails>, fold: Fold, args: AskParamsWire | undefined): JSXNode {
+function headRow(result: AgentToolResult<AskToolDetails>, fold: Fold, args: unknown): JSXNode {
 	const text = summary(result, args);
 	return node("row", {
 		gap: "sm",
@@ -87,7 +97,7 @@ function answerSection(answer: Answer, notes: readonly Note[], expanded: boolean
 						gap: "sm",
 						align: "baseline",
 						children: [
-							node("icon", { name: "check", tone: "success" }),
+							node("icon", { name: "status.success", tone: "success" }),
 							node("text", { spans: [{ t: shown, s: "toolOutput" }], wrap: "word", ...folded(expanded) }),
 						],
 					}),
@@ -130,7 +140,7 @@ function body(result: AgentToolResult<AskToolDetails>, fold: Fold): JSXNode {
 	];
 }
 
-export function renderAskResult(result: AgentToolResult<AskToolDetails>, fold: Fold, args?: AskParamsWire): JSXNode | undefined {
+export function renderAskResult(result: AgentToolResult<AskToolDetails>, fold: Fold, args?: unknown): JSXNode | undefined {
 	if (nativeRendering()) return undefined;
 	return [headRow(result, fold, args), body(result, fold)];
 }

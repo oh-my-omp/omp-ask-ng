@@ -106,6 +106,12 @@ describe("renderAskResult in Tern", () => {
 		expect(renderAskResult(both, settled, args)).toBeUndefined();
 		expect(renderAskResult(rejectedResult(["no options"]), settled, args)).toBeUndefined();
 	});
+
+	it("gives a rejection no answers list, so the host draws the failed card over the rejection text instead of an answered card", () => {
+		const rejected = rejectedResult(["needs two options"]);
+		expect(Array.isArray(rejected.details?.answers)).toBe(false);
+		expect(rejected).toMatchObject({ isError: true, content: [{ type: "text", text: "ask rejected:\n- needs two options" }] });
+	});
 });
 
 describe("renderAskResult in the terminal", () => {
@@ -130,7 +136,7 @@ describe("renderAskResult in the terminal", () => {
 			{ t: "✎ ", s: "dim" },
 			{ t: "Exponential backoff: cap at 30s", s: "em" },
 		]);
-		expect(ofKind(sections[0]?.children(), "icon").map((icon) => icon.props())).toEqual([{ name: "check", tone: "success" }]);
+		expect(ofKind(sections[0]?.children(), "icon").map((icon) => icon.props())).toEqual([{ name: "status.success", tone: "success" }]);
 		expect(texts(sections[1]?.children())[1]).toEqual([{ t: "(no answer)", s: "dim" }]);
 	});
 
@@ -150,6 +156,12 @@ describe("renderAskResult in the terminal", () => {
 		const card = renderAskResult(rejectedResult(["needs two options"]), settled, args);
 		expect(top(head(card).children())[0]?.props()).toMatchObject({ name: "status.error", tone: "error" });
 		expect(texts(top(card)[1])).toEqual([[{ t: "ask rejected:\n- needs two options", s: "dim" }]]);
+	});
+
+	it("shows no question count when the model sent questions as something other than a list", () => {
+		const card = renderAskResult(rejectedResult(["questions must be an array"]), settled, { questions: "x".repeat(471) });
+		expect(top(head(card).children()).map((part) => part.kind)).toEqual(["icon", "text"]);
+		expect(spansOf(top(head(card).children())[1])).toEqual([{ t: "Ask", s: "accent" }]);
 	});
 
 	it("marks a timed-out ask with the warning glyph and the timeout notice", () => {
