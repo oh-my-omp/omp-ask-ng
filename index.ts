@@ -99,7 +99,7 @@ export default function askNg(pi: ExtensionAPI): void {
 		strict: true,
 		loadMode: "essential",
 		execute: (_toolCallId, params, signal, onUpdate, ctx) => ask(ctx, params, signal, onUpdate),
-		renderResult: (result) => renderAskResult(result),
+		renderResult: (result, options, _theme, args) => renderAskResult(result, options, args),
 		mergeCallAndResult: true,
 	} satisfies ToolDefinition<typeof parametersSchema, AskToolDetails> & {
 		docTopics(): Readonly<Record<string, string>>;
