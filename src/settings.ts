@@ -5,6 +5,13 @@ import manifest from "../package.json";
 
 const PLUGIN = "omp-ask-ng";
 
+export async function readAfkPolicy(ctx: Pick<ExtensionContext, "cwd">): Promise<"defer" | "proxy"> {
+	const raw: unknown = (await getPluginSettings(PLUGIN, ctx.cwd))["afk.askPolicy"];
+	const value = raw === undefined ? manifest.omp.settings["afk.askPolicy"].default : raw;
+	if (value === "defer" || value === "proxy") return value;
+	throw new Error(tr("afk.askPolicy must be defer or proxy", "afk.askPolicy 必须为 defer 或 proxy"));
+}
+
 export class SettingsError extends Error {
 	constructor() {
 		super(tr("readability.judge must be true or false", "readability.judge 必须为 true 或 false"));
