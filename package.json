@@ -23,6 +23,15 @@
 			"./index.ts"
 		],
 		"settings": {
+			"afk.askPolicy": {
+				"type": "enum",
+				"values": [
+					"defer",
+					"proxy"
+				],
+				"default": "defer",
+				"description": "During an /afk goal, postpone a question once or ask read-only advisors for a decision"
+			},
 			"readability.judge": {
 				"type": "boolean",
 				"default": true,
@@ -38,6 +47,7 @@
 	"peerDependencies": {
 		"@oh-my-pi/omptype": "*",
 		"@oh-my-pi/pi-agent-core": "*",
+		"@oh-my-pi/pi-ai": "*",
 		"@oh-my-pi/pi-coding-agent": "*",
 		"@oh-my-pi/pi-tui": "*",
 		"@oh-my-pi/pi-utils": "*"

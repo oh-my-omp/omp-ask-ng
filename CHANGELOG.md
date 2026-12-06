@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Start an unattended goal with `/afk <objective>`. Defer questions until asked again, or choose `afk.askPolicy=proxy` for a read-only advisor decision that is never reported as your answer.
+
 ### Changed
 
 - Treat blank optional `ask` arguments as omitted; keep blank required arguments refused and reject empty array items with their paths. Do not use empty values to provide required options or brief fields.

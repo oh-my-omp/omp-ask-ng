@@ -10,6 +10,12 @@ const OTHER_PREFIX = `${OTHER_LABEL}: `;
 
 export type LabelMap = ReadonlyMap<string, ReadonlyMap<string, string>>;
 
+export type AskDetails = AskToolDetails | { readonly afk: "defer" | "proxy" };
+
+export function automaticResult(afk: "defer" | "proxy", text: string): AgentToolResult<AskDetails> {
+	return { content: [{ type: "text", text }], details: { afk } };
+}
+
 function shown(text: string): string {
 	return text.replace(/\s+/g, " ").trim();
 }

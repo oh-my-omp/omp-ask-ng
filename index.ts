@@ -6,6 +6,8 @@ import { isLocalAgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-ses
 import { ToolAbortError } from "@oh-my-pi/pi-coding-agent/tools/tool-errors";
 import { tr } from "./omomp-shared/i18n.ts";
 import { omompTool } from "./omomp-shared/tool-entry.ts";
+import { type AfkGoal, installAfkGoal } from "./src/afk-goal.ts";
+import { AfkHumanRequired, proxyAsk } from "./src/afk-proxy.ts";
 import { resolveEvidence } from "./src/brief.ts";
 import { resolveDemos } from "./src/demo.ts";
 import { DESCRIPTION, docTopics, registerAskTopics } from "./src/description.ts";
@@ -13,9 +15,9 @@ import { errorText } from "./src/errors.ts";
 import { compileForm } from "./src/form.ts";
 import { type Gate, gateUnlessRetry, type NoulJudge, readabilityGate } from "./src/readability.ts";
 import { renderAskResult } from "./src/render.ts";
-import { answeredResult, labelMap, rejectedResult } from "./src/result.ts";
+import { type AskDetails, answeredResult, automaticResult, labelMap, rejectedResult } from "./src/result.ts";
 import { type AskParamsWire, type AskQuestion, parametersSchema, parseParams } from "./src/schema.ts";
-import { readReadabilityJudge } from "./src/settings.ts";
+import { readAfkPolicy, readReadabilityJudge } from "./src/settings.ts";
 import { withSkillAskRule } from "./src/skill-prompt.ts";
 import { ensureTernPlugin, ternNotice } from "./src/tern-setup.ts";
 
@@ -55,12 +57,42 @@ function screen(ctx: ExtensionContext, questions: readonly AskQuestion[], signal
 	});
 }
 
+function deferredText(questions: readonly AskQuestion[]): string {
+	return `AFK: The user has not seen or rejected these questions: ${questions.map((q) => q.id).join(", ")}. Do independent work first. If a decision is necessary, ask it again with the same decision id and options to open the user form. No answer or permission was given.`;
+}
+
 async function ask(
+	afk: AfkGoal,
 	ctx: ExtensionContext,
 	params: AskParamsWire,
 	signal: AbortSignal | undefined,
-	onUpdate: AgentToolUpdateCallback<AskToolDetails> | undefined,
-): Promise<AgentToolResult<AskToolDetails>> {
+	onUpdate: AgentToolUpdateCallback<AskDetails> | undefined,
+): Promise<AgentToolResult<AskDetails>> {
+	const call = ctx.toolContext?.toolCall;
+	const steering = typeof call === "object" && call !== null && "steeringSignal" in call ? call.steeringSignal : undefined;
+	if (!(steering instanceof AbortSignal) || afk.active(ctx) === undefined) return routeAsk(afk, ctx, params, signal, onUpdate);
+	const user = new AbortController();
+	const onSteer = () => {
+		if (steering.reason === "user") user.abort(new ToolAbortError("Ask interrupted by message"));
+	};
+	if (steering.aborted) onSteer();
+	else steering.addEventListener("abort", onSteer, { once: true });
+	try {
+		const until = signal ? AbortSignal.any([signal, user.signal]) : user.signal;
+		until.throwIfAborted();
+		return await routeAsk(afk, ctx, params, until, onUpdate);
+	} finally {
+		steering.removeEventListener("abort", onSteer);
+	}
+}
+
+async function routeAsk(
+	afk: AfkGoal,
+	ctx: ExtensionContext,
+	params: AskParamsWire,
+	signal: AbortSignal | undefined,
+	onUpdate: AgentToolUpdateCallback<AskDetails> | undefined,
+): Promise<AgentToolResult<AskDetails>> {
 	const checked = parseParams(params);
 	if (!checked.ok) return rejectedResult(checked.problems);
 	const questions = checked.questions;
@@ -77,17 +109,54 @@ async function ask(
 			throw new ToolAbortError("Ask input was cancelled");
 	}
 
+	let humanQuestions = questions;
+	let postponed: readonly AskQuestion[] = [];
+	const token = afk.active(ctx);
+	if (token !== undefined) {
+		const policy = await readAfkPolicy(ctx);
+		signal?.throwIfAborted();
+		if (afk.active(ctx) !== token) throw new ToolAbortError("AFK goal is no longer active");
+		if (policy === "defer") {
+			const repeated: AskQuestion[] = [];
+			const first: AskQuestion[] = [];
+			for (const question of questions) (afk.deferred(ctx, token, question) ? repeated : first).push(question);
+			if (first.length > 0) {
+				afk.record(ctx, token, first, "defer", "");
+				if (repeated.length === 0) return automaticResult("defer", deferredText(first));
+				humanQuestions = repeated;
+				postponed = first;
+			}
+		}
+		if (policy === "proxy") {
+			try {
+				const text = await proxyAsk(ctx, questions, signal);
+				signal?.throwIfAborted();
+				if (afk.active(ctx) !== token) throw new ToolAbortError("AFK goal ended during discussion");
+				afk.record(ctx, token, questions, "proxy", text);
+				return automaticResult("proxy", text);
+			} catch (error) {
+				signal?.throwIfAborted();
+				if (!(error instanceof AfkHumanRequired)) throw error;
+				if (afk.active(ctx) !== token) throw new ToolAbortError("AFK goal ended during discussion");
+				ctx.ui.notify(tr("This decision needs your input.", "这个决定需要你本人回答。"), "info");
+			}
+		}
+	}
+
 	const [evidence, demos] = await Promise.all([
-		Promise.all(questions.map((question) => resolveEvidence(question.brief.evidence, ctx.cwd))),
-		Promise.all(questions.map((question) => resolveDemos(question, ctx.cwd))),
+		Promise.all(humanQuestions.map((question) => resolveEvidence(question.brief.evidence, ctx.cwd))),
+		Promise.all(humanQuestions.map((question) => resolveDemos(question, ctx.cwd))),
 	]);
-	const html = compileForm(questions, evidence, demos);
+	const html = compileForm(humanQuestions, evidence, demos);
 	const result = await invoke<AskToolDetails>({ html }, { signal, onUpdate });
-	return answeredResult(questions, labelMap(html), result);
+	const human = answeredResult(humanQuestions, labelMap(html), result);
+	if (postponed.length === 0) return human;
+	return { ...human, content: [...human.content, { type: "text", text: deferredText(postponed) }] };
 }
 
 export default function askNg(pi: ExtensionAPI): void {
 	registerAskTopics();
+	const afk = installAfkGoal(pi);
 	const tool = {
 		name: "ask",
 		label: tr("Ask", "询问"),
@@ -98,10 +167,10 @@ export default function askNg(pi: ExtensionAPI): void {
 		concurrency: "exclusive",
 		strict: true,
 		loadMode: "essential",
-		execute: (_toolCallId, params, signal, onUpdate, ctx) => ask(ctx, params, signal, onUpdate),
+		execute: (_toolCallId, params, signal, onUpdate, ctx) => ask(afk, ctx, params, signal, onUpdate),
 		renderResult: (result, options, _theme, args) => renderAskResult(result, options, args),
 		mergeCallAndResult: true,
-	} satisfies ToolDefinition<typeof parametersSchema, AskToolDetails> & {
+	} satisfies ToolDefinition<typeof parametersSchema, AskDetails> & {
 		docTopics(): Readonly<Record<string, string>>;
 		concurrency: "exclusive";
 		mergeCallAndResult: true;
