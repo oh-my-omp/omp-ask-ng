@@ -278,38 +278,27 @@ export function afkIntentSegment(ctx: ExtensionContext): { objective: string; en
 }
 
 export function installAfkGoal(pi: ExtensionAPI): AfkGoal {
-	const enqueued = new Set<string>();
-
-	function deliverReports(ctx: ExtensionContext): void {
+	function pendingReport(ctx: ExtensionContext) {
 		const branch = ctx.sessionManager.getBranch();
-		const sessionId = ctx.sessionManager.getSessionId();
-		const reported = new Set<string>();
-		const pending: { readonly entryId: string; readonly report: string; readonly goalId: string }[] = [];
+		const pending: { id: string; report: string }[] = [];
 		for (let index = branch.length - 1; index >= 0; index--) {
 			const entry = branch[index];
 			if (entry === undefined) continue;
-			const reportedEnd = reportedEndOf(entry);
-			if (reportedEnd !== undefined) {
-				enqueued.delete(`${sessionId}:${reportedEnd}`);
-				reported.add(reportedEnd);
-				continue;
-			}
+			if (reportedEndOf(entry) !== undefined) break;
 			const end = endOf(entry);
-			if (end === undefined) continue;
-			if (reported.has(entry.id)) break;
-			pending.push({ entryId: entry.id, report: end.report, goalId: end.goalId });
+			if (end !== undefined) pending.push({ id: entry.id, report: end.report });
 		}
-		for (const end of pending.reverse()) {
-			const key = `${sessionId}:${end.entryId}`;
-			if (enqueued.has(key)) continue;
-			enqueued.add(key);
-			const idle = ctx.isIdle();
-			pi.sendMessage(
-				{ customType: REPORT, content: end.report, display: true, details: { goalId: end.goalId, endEntryId: end.entryId } },
-				idle ? undefined : { deliverAs: "nextTurn" },
-			);
-			if (!idle) ctx.ui.notify(end.report, "info");
-		}
+		const last = pending[0];
+		if (last === undefined) return undefined;
+		return {
+			customType: REPORT,
+			display: true,
+			content: pending
+				.reverse()
+				.map((item) => item.report)
+				.join("\n\n"),
+			details: { endEntryId: last.id },
+		};
 	}
 
 	function finalize(ctx: ExtensionContext, reason: EndReason): void {
@@ -318,6 +307,7 @@ export function installAfkGoal(pi: ExtensionAPI): AfkGoal {
 		if (segment === undefined || segment.ended) return;
 		const report = reportText(segment.begin.objective, reason, decisionsOf(branch, segment));
 		pi.appendEntry(END, { goalId: segment.begin.goalId, reason, report });
+		ctx.ui.notify(report, "info");
 	}
 
 	function reconcile(ctx: ExtensionContext): void {
@@ -327,7 +317,6 @@ export function installAfkGoal(pi: ExtensionAPI): AfkGoal {
 			const reason = branchReason(branch, segment);
 			if (reason !== undefined) finalize(ctx, reason);
 		}
-		deliverReports(ctx);
 	}
 
 	function freshGoal(before: readonly SessionEntry[], after: readonly SessionEntry[], objective: string): HostGoal | undefined {
@@ -398,7 +387,8 @@ export function installAfkGoal(pi: ExtensionAPI): AfkGoal {
 		reconcile(ctx);
 	});
 	function restoreReports(_event: unknown, ctx: ExtensionContext): void {
-		enqueued.clear();
+		const report = pendingReport(ctx);
+		if (report !== undefined) ctx.ui.notify(report.content, "info");
 		reconcile(ctx);
 	}
 	pi.on("session_start", restoreReports);
@@ -406,6 +396,25 @@ export function installAfkGoal(pi: ExtensionAPI): AfkGoal {
 	pi.on("session_branch", restoreReports);
 	pi.on("session_tree", restoreReports);
 	pi.on("mode_changed", (_event, ctx) => reconcile(ctx));
+	pi.on("before_agent_start", (_event, ctx) => {
+		const message = pendingReport(ctx);
+		if (message !== undefined) return { message };
+	});
+	pi.on("context", (event, ctx) => {
+		const message = pendingReport(ctx);
+		if (message === undefined) return;
+		if (
+			event.messages.some(
+				(entry) =>
+					entry.role === "custom" &&
+					entry.customType === REPORT &&
+					isRecord(entry.details) &&
+					entry.details.endEntryId === message.details.endEntryId,
+			)
+		)
+			return;
+		return { messages: [...event.messages, { ...message, role: "custom", timestamp: Date.now() }] };
+	});
 
 	return {
 		active(ctx) {
