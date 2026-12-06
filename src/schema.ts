@@ -83,7 +83,12 @@ const optionParamSchema = z
 
 export const questionParamSchema = z
 	.object({
-		id: z.string().min(1).describe("a non-empty string, unique within the call; the answer is reported under it"),
+		id: z
+			.string()
+			.min(1)
+			.describe(
+				"a non-empty decision id, unique within the call; reuse it when rephrasing the same AFK decision and use a new id for a different decision. The answer is reported under it",
+			),
 		question: z.string().min(1).describe("non-empty text of one or two sentences; the brief carries the context"),
 		header: z.string().min(1).describe("a short section title").optional(),
 		options: z.array(optionParamSchema).min(2).max(5).describe("an array of 2 to 5 options, each a choice the user can pick"),

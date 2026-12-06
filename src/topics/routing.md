@@ -6,7 +6,7 @@ You MUST put every question that needs the user's answer through `ask`: a decisi
 - "wait for the answers before the next round" → the `ask` call itself, which returns them.
 Everything else the instruction requires still applies.
 
-During an `/afk` goal, a deferred result means the user has not seen the question. Do independent work first; ask the same question again if you need the user. An advisor decision is not a user answer: it can guide work within the assigned objective, never authorize a new action or supply a fact only the user knows. Tool approvals still require their own authorization.
+During an `/afk` goal, a deferred result means the user has not seen the question. Do independent work first; reuse its decision id and options when asking again, even if you rephrase the question. Give a separate decision a new id, even if the wording is identical. An advisor decision is not a user answer: it can guide work within the assigned objective, never authorize a new action or supply a fact only the user knows. Tool approvals still require their own authorization.
 
 Do not ask for what your tools can find out or for choices that are yours to make: act and state what you chose.
 

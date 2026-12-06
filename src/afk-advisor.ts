@@ -35,6 +35,7 @@ export interface Advisor {
 type Block = { readonly block: true; readonly reason: string };
 
 interface Gate {
+	investigated: boolean;
 	bound: boolean;
 	peer: readonly Position[] | undefined;
 	accepted: Report | undefined;
@@ -93,13 +94,12 @@ async function checkYield(gate: Gate, scope: Scope, questions: readonly AskQuest
 	if (input.type !== undefined && input.type !== null && typeof input.type !== "string") {
 		return block(`Incremental sections are not accepted: send the whole report in one terminal yield call. ${repair}`);
 	}
-	if (input.error !== undefined && input.error !== null) {
-		return block(
-			`Aborting with \`error\` is not accepted. If you cannot choose from the given options, submit a report of kind "human" with the reason. ${repair}`,
-		);
-	}
 	try {
-		gate.accepted = await checkReport(yieldedData(input.data), questions, scope.cwd, gate.peer);
+		const report = await checkReport(yieldedData(input.data), questions, scope.cwd, gate.peer);
+		if (report.kind === "decisions" && !gate.investigated) {
+			return block(`Investigate the project with a read or search before deciding. ${repair}`);
+		}
+		gate.accepted = report;
 		return undefined;
 	} catch (error) {
 		gate.accepted = undefined;
@@ -131,6 +131,9 @@ async function decide(
 function guardExtension(gate: Gate, scope: Scope, questions: readonly AskQuestion[]): PreparedExtension {
 	const factory: ExtensionFactory = (pi) => {
 		gate.bound = true;
+		pi.on("tool_result", (event) => {
+			if (!event.isError && (event.toolName === "read" || event.toolName === "grep" || event.toolName === "glob")) gate.investigated = true;
+		});
 		pi.on("tool_call", (event) => decide(gate, scope, questions, event.toolName, event.input));
 	};
 	return { path: EXTENSION_SOURCE, resolvedPath: EXTENSION_SOURCE, factory, error: null };
@@ -205,7 +208,7 @@ export async function openAdvisor(
 	const cleanup = (): Promise<void> => rm(artifactsDir, { recursive: true, force: true });
 	try {
 		const id = `Afk${role === "discuss:steady" ? "Steady" : "Divergent"}-${Snowflake.next()}`;
-		const gate: Gate = { bound: false, peer: undefined, accepted: undefined };
+		const gate: Gate = { bound: false, investigated: false, peer: undefined, accepted: undefined };
 		const extension = guardExtension(gate, scope, questions);
 		let started = false;
 		let closed = false;

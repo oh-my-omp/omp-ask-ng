@@ -58,10 +58,35 @@ function screen(ctx: ExtensionContext, questions: readonly AskQuestion[], signal
 }
 
 function deferredText(questions: readonly AskQuestion[]): string {
-	return `AFK: The user has not seen or rejected these questions: ${questions.map((q) => q.id).join(", ")}. Do independent work first. If a decision is necessary, ask it again to open the user form. No answer or permission was given.`;
+	return `AFK: The user has not seen or rejected these questions: ${questions.map((q) => q.id).join(", ")}. Do independent work first. If a decision is necessary, ask it again with the same decision id and options to open the user form. No answer or permission was given.`;
 }
 
 async function ask(
+	afk: AfkGoal,
+	ctx: ExtensionContext,
+	params: AskParamsWire,
+	signal: AbortSignal | undefined,
+	onUpdate: AgentToolUpdateCallback<AskDetails> | undefined,
+): Promise<AgentToolResult<AskDetails>> {
+	const call = ctx.toolContext?.toolCall;
+	const steering = typeof call === "object" && call !== null && "steeringSignal" in call ? call.steeringSignal : undefined;
+	if (!(steering instanceof AbortSignal) || afk.active(ctx) === undefined) return routeAsk(afk, ctx, params, signal, onUpdate);
+	const user = new AbortController();
+	const onSteer = () => {
+		if (steering.reason === "user") user.abort(new ToolAbortError("Ask interrupted by message"));
+	};
+	if (steering.aborted) onSteer();
+	else steering.addEventListener("abort", onSteer, { once: true });
+	try {
+		const until = signal ? AbortSignal.any([signal, user.signal]) : user.signal;
+		until.throwIfAborted();
+		return await routeAsk(afk, ctx, params, until, onUpdate);
+	} finally {
+		steering.removeEventListener("abort", onSteer);
+	}
+}
+
+async function routeAsk(
 	afk: AfkGoal,
 	ctx: ExtensionContext,
 	params: AskParamsWire,

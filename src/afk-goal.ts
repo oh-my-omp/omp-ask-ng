@@ -186,8 +186,8 @@ function fold(text: string): string {
 	return text.normalize("NFKC").replace(/\s+/g, " ").trim().toLocaleLowerCase();
 }
 
-function sameDecision(stored: StoredQuestion, question: string, labels: readonly string[]): boolean {
-	if (fold(stored.question) !== fold(question)) return false;
+function sameDecision(stored: StoredQuestion, id: string, labels: readonly string[]): boolean {
+	if (stored.id !== id) return false;
 	const left = stored.options.map(fold).sort();
 	const right = labels.map(fold).sort();
 	return left.length === right.length && left.every((label, index) => label === right[index]);
@@ -278,7 +278,7 @@ export function afkIntentSegment(ctx: ExtensionContext): { objective: string; en
 }
 
 export function installAfkGoal(pi: ExtensionAPI): AfkGoal {
-	const dispatched = new Set<string>();
+	const enqueued = new Set<string>();
 
 	function deliverReports(ctx: ExtensionContext): void {
 		const branch = ctx.sessionManager.getBranch();
@@ -290,6 +290,7 @@ export function installAfkGoal(pi: ExtensionAPI): AfkGoal {
 			if (entry === undefined) continue;
 			const reportedEnd = reportedEndOf(entry);
 			if (reportedEnd !== undefined) {
+				enqueued.delete(`${sessionId}:${reportedEnd}`);
 				reported.add(reportedEnd);
 				continue;
 			}
@@ -300,8 +301,8 @@ export function installAfkGoal(pi: ExtensionAPI): AfkGoal {
 		}
 		for (const end of pending.reverse()) {
 			const key = `${sessionId}:${end.entryId}`;
-			if (dispatched.has(key)) continue;
-			dispatched.add(key);
+			if (enqueued.has(key)) continue;
+			enqueued.add(key);
 			const idle = ctx.isIdle();
 			pi.sendMessage(
 				{ customType: REPORT, content: end.report, display: true, details: { goalId: end.goalId, endEntryId: end.entryId } },
@@ -396,10 +397,14 @@ export function installAfkGoal(pi: ExtensionAPI): AfkGoal {
 		}
 		reconcile(ctx);
 	});
-	pi.on("session_start", (_event, ctx) => reconcile(ctx));
-	pi.on("session_switch", (_event, ctx) => reconcile(ctx));
-	pi.on("session_branch", (_event, ctx) => reconcile(ctx));
-	pi.on("session_tree", (_event, ctx) => reconcile(ctx));
+	function restoreReports(_event: unknown, ctx: ExtensionContext): void {
+		enqueued.clear();
+		reconcile(ctx);
+	}
+	pi.on("session_start", restoreReports);
+	pi.on("session_switch", restoreReports);
+	pi.on("session_branch", restoreReports);
+	pi.on("session_tree", restoreReports);
 	pi.on("mode_changed", (_event, ctx) => reconcile(ctx));
 
 	return {
@@ -412,7 +417,7 @@ export function installAfkGoal(pi: ExtensionAPI): AfkGoal {
 			if (live === undefined || tokenOf(live.segment) !== token) return false;
 			const labels = question.options.map((option) => option.label);
 			return decisionsOf(live.branch, live.segment).some(
-				(decision) => decision.kind === "defer" && decision.questions.some((stored) => sameDecision(stored, question.question, labels)),
+				(decision) => decision.kind === "defer" && decision.questions.some((stored) => sameDecision(stored, question.id, labels)),
 			);
 		},
 		record(ctx, token, questions, kind, summary) {
