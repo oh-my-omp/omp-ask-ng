@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { registerToolTopics, type ToolTopicDoc, toDocTopics } from "../omomp-shared/internal-url.ts";
 
 export const DESCRIPTION =
-	"Ask the user decisions in one interactive form with context, evidence, and option tradeoffs; blocks until they submit or cancel. Read `help://ask/routing` before asking.";
+	"Ask for a decision with context, evidence and option tradeoffs. Opens a user form unless an AFK goal defers the question or returns an advisor decision. Read `help://ask/routing` before asking.";
 
 export function routingTopicBody(): string {
 	return readFileSync(new URL("./topics/routing.md", import.meta.url), "utf8");

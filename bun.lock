@@ -18,6 +18,7 @@
       "peerDependencies": {
         "@oh-my-pi/omptype": "*",
         "@oh-my-pi/pi-agent-core": "*",
+        "@oh-my-pi/pi-ai": "*",
         "@oh-my-pi/pi-coding-agent": "*",
         "@oh-my-pi/pi-tui": "*",
         "@oh-my-pi/pi-utils": "*",

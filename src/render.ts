@@ -4,6 +4,7 @@ import { type JSX, type JSXNode, jsx, nativeRendering } from "@oh-my-pi/pi-tui";
 import { replaceTabs } from "@oh-my-pi/pi-tui/text/width";
 import { sanitizeText } from "@oh-my-pi/pi-utils";
 import { tr } from "../omomp-shared/i18n.ts";
+import type { AskDetails } from "./result.ts";
 
 type Answer = AskToolDetails["answers"][number];
 type Note = NonNullable<AskToolDetails["notes"]>[number];
@@ -140,7 +141,19 @@ function body(result: AgentToolResult<AskToolDetails>, fold: Fold): JSXNode {
 	];
 }
 
-export function renderAskResult(result: AgentToolResult<AskToolDetails>, fold: Fold, args?: unknown): JSXNode | undefined {
+export function renderAskResult(result: AgentToolResult<AskDetails>, fold: Fold, args?: unknown): JSXNode | undefined {
+	const details = result.details;
+	if (details && "afk" in details) {
+		const label = details.afk === "defer" ? tr("AFK · Deferred", "AFK · 已延后") : tr("AFK · Advisor decision", "AFK · 顾问代答");
+		const text = clean(result.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n"));
+		return node("section", {
+			children: [
+				node("text", { spans: [{ t: label, s: "accent" }] }),
+				node("text", { spans: [{ t: text }], wrap: "word", ...folded(fold.expanded) }),
+			],
+		});
+	}
 	if (nativeRendering()) return undefined;
-	return [headRow(result, fold, args), body(result, fold)];
+	const human: AgentToolResult<AskToolDetails> = { ...result, details };
+	return [headRow(human, fold, args), body(human, fold)];
 }
