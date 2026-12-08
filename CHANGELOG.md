@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-08
+
 ### Changed
 
 - Documented the `CACHE-PREFIX-EXEMPT` skill-prompt context mutation and added `cache-prefix-exempt-e2e.json` coverage mapping.
