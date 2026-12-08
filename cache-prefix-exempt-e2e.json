@@ -1,0 +1,11 @@
+{
+	"covers": [
+		{
+			"file": "index.ts",
+			"rule": "context-mutation",
+			"reason": "appends the fixed SKILL_ASK_RULE once to each user skill prompt, so every request carries the same bytes",
+			"sharedSuite": "test/harness-exempt-e2e.test.ts",
+			"case": "omp-ask-more: the ask rule appended to a user skill prompt stays byte-identical across turns"
+		}
+	]
+}

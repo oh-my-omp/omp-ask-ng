@@ -182,6 +182,7 @@ export default function askNg(pi: ExtensionAPI): void {
 		const notice = ternNotice(await tern);
 		if (notice !== null) ctx.ui.notify(notice.text, notice.level);
 	});
+	// CACHE-PREFIX-EXEMPT(context-mutation): appends the fixed SKILL_ASK_RULE once to each user skill prompt, so every request carries the same bytes
 	pi.on("context", (event) => {
 		if (!pi.getActiveTools().includes("ask")) return undefined;
 		const messages = withSkillAskRule(event.messages);

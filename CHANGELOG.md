@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Documented the `CACHE-PREFIX-EXEMPT` skill-prompt context mutation and added `cache-prefix-exempt-e2e.json` coverage mapping.
+
+### Fixed
+
+- Persist mid-run `/afk` goal completion reports once via `sendMessage(..., { deliverAs: "aside" })` instead of appending on every `context` hook, preserving prompt cache prefixes.
+
 ## [0.5.0] - 2026-12-08
 
 ### Added

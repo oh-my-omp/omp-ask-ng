@@ -308,6 +308,9 @@ export function installAfkGoal(pi: ExtensionAPI): AfkGoal {
 		const report = reportText(segment.begin.objective, reason, decisionsOf(branch, segment));
 		pi.appendEntry(END, { goalId: segment.begin.goalId, reason, report });
 		ctx.ui.notify(report, "info");
+		if (ctx.isIdle()) return;
+		const message = pendingReport(ctx);
+		if (message !== undefined) pi.sendMessage(message, { deliverAs: "aside" });
 	}
 
 	function reconcile(ctx: ExtensionContext): void {
@@ -399,21 +402,6 @@ export function installAfkGoal(pi: ExtensionAPI): AfkGoal {
 	pi.on("before_agent_start", (_event, ctx) => {
 		const message = pendingReport(ctx);
 		if (message !== undefined) return { message };
-	});
-	pi.on("context", (event, ctx) => {
-		const message = pendingReport(ctx);
-		if (message === undefined) return;
-		if (
-			event.messages.some(
-				(entry) =>
-					entry.role === "custom" &&
-					entry.customType === REPORT &&
-					isRecord(entry.details) &&
-					entry.details.endEntryId === message.details.endEntryId,
-			)
-		)
-			return;
-		return { messages: [...event.messages, { ...message, role: "custom", timestamp: Date.now() }] };
 	});
 
 	return {
