@@ -272,8 +272,10 @@ describe("omompTool registration boundary", () => {
 		expect(() => call(wire({ demo_frames: [{ body: "ok" }, { body: "  \n" }] }))).toThrow(
 			/questions\[0\]\.demo_frames\[1\]: array element must not be empty/,
 		);
-		expect(() => call(wire({ brief: { where: "src/retry.ts", what: "选重试策略", how: "A 要迁移", risks: ["   "] } }))).toThrow(
-			/questions\[0\]\.brief\.risks\[0\]: array element must not be empty/,
+		const normalized = call(wire({ brief: { where: "src/retry.ts", what: "选重试策略", how: "A 要迁移", risks: ["   "] } }));
+		expect(parseParams(normalized).ok).toBe(true);
+		expect(() => call(wire({ brief: { where: "src/retry.ts", what: "选重试策略", how: "A 要迁移", risks: ["已有风险", "   "] } }))).toThrow(
+			/questions\[0\]\.brief\.risks\[1\]: array element must not be empty/,
 		);
 	});
 });
