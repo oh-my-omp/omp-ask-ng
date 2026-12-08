@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-08
+
 ### Added
 
 - Start an unattended goal with `/afk <objective>`. Defer questions until asked again, or choose `afk.askPolicy=proxy` for a read-only advisor decision that is never reported as your answer.
