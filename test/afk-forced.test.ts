@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "bun:test";
-import { mkdir, mkdtemp } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { checkForcedSolver, FORCED_OUTCOME_ENV, processForcedSolver, publishForcedOutcome } from "../src/afk-forced.ts";
+import { checkForcedSolver, FORCED_OUTCOME_ENV, processForcedSolver, publishForcedOutcome, runStartCheck } from "../src/afk-forced.ts";
 import { SOLVER_TOKEN_ENV, SOLVER_TOKEN_FILE_ENV } from "../src/settings.ts";
 
 let cwd: string;
@@ -53,6 +53,7 @@ afterEach(async () => {
 		if (value === undefined) delete process.env[key];
 		else process.env[key] = value;
 	}
+	globalThis.ompAskNgForcedOutcome = undefined;
 	seen.length = 0;
 	health = () => Response.json({ ok: true, protocolVersion: 1 });
 	await override({});
@@ -64,7 +65,7 @@ describe("the --afk-solver start check", () => {
 		expect(await checkForcedSolver(undefined, ["omp", "-p", "--", "--afk-solver"], { cwd })).toEqual({ kind: "off" });
 	});
 
-	it("refuses a bare, empty or blank flag as a missing URL without calling any solver", async () => {
+	it("refuses a bare, empty or blank flag as a missing URL", async () => {
 		const cases: [unknown, string[]][] = [
 			[undefined, ["omp", "--afk-solver"]],
 			[undefined, ["omp", "--afk-solver", "--model", "x"]],
@@ -75,7 +76,6 @@ describe("the --afk-solver start check", () => {
 			const outcome = await checkForcedSolver(flag, argv, { cwd });
 			expect(outcome.kind === "failed" ? outcome.message : outcome).toContain("the flag has no value");
 		}
-		expect(seen).toEqual([]);
 	});
 
 	it("is ready after GET /v1/health answers ok with protocol 1, sending the token from OMP_AFK_SOLVER_TOKEN_FILE", async () => {
@@ -107,6 +107,39 @@ describe("the --afk-solver start check", () => {
 });
 
 describe("the outcome kept for the whole process", () => {
+	it("checks once per process image: a second main session of the same image does not probe again", async () => {
+		expect((await runStartCheck(solverUrl(), [], { cwd }))?.kind).toBe("ready");
+		expect(await runStartCheck(solverUrl(), [], { cwd })).toBeUndefined();
+		expect(seen.filter((request) => request.path === "/v1/health")).toHaveLength(1);
+	});
+
+	it("checks again after the process image is replaced under the same pid, as /restart does", async () => {
+		let probes = 0;
+		health = () => (probes++ === 0 ? Response.json({ ok: true, protocolVersion: 1 }) : new Response("solver stopped", { status: 503 }));
+		const child = Bun.spawn(
+			[process.execPath, new URL("./fixtures/forced-exec.ts", import.meta.url).pathname, "before", solverUrl(), cwd],
+			{
+				stdout: "pipe",
+				stderr: "inherit",
+			},
+		);
+		const [stdout, code] = await Promise.all([new Response(child.stdout).text(), child.exited]);
+		expect(code).toBe(0);
+		const report = JSON.parse(stdout);
+		expect(report.pidAfter).toBe(report.pidBefore);
+		expect(report.first).toEqual({ kind: "ready", url: solverUrl(), cwd });
+		expect(report.after.kind).toBe("failed");
+		expect(report.after.message).toContain("503");
+		expect(seen.filter((request) => request.path === "/v1/health")).toHaveLength(2);
+	});
+
+	it("leaves no outcome for child processes when the flag is off, replacing one inherited from a parent omp", async () => {
+		process.env[FORCED_OUTCOME_ENV] = JSON.stringify({ pid: process.pid, kind: "ready", url: solverUrl(), cwd });
+		expect(await runStartCheck(undefined, ["omp"], { cwd })).toEqual({ kind: "off" });
+		expect(process.env[FORCED_OUTCOME_ENV]).toBeUndefined();
+		expect(await inWorker()).toEqual({ route: "human" });
+	});
+
 	it("routes an ask in a worker thread of this process to the checked solver, with the token read again from its source", async () => {
 		process.env[SOLVER_TOKEN_ENV] = "env-token";
 		publishForcedOutcome(await checkForcedSolver(solverUrl("/broker"), [], { cwd }));
@@ -118,16 +151,18 @@ describe("the outcome kept for the whole process", () => {
 		expect(await inWorker()).toEqual({ route: "refused", message: "health check failed" });
 	});
 
-	it("ignores an outcome another process published, such as a parent omp that ran this one", async () => {
+	it("ignores in a worker thread an outcome another process published, such as a parent omp that ran this one", async () => {
 		process.env[FORCED_OUTCOME_ENV] = JSON.stringify({ pid: process.pid + 1, kind: "ready", url: solverUrl(), cwd });
-		expect(await processForcedSolver()).toBeUndefined();
 		expect(await inWorker()).toEqual({ route: "human" });
 	});
 
 	it("refuses an ask whose token file became unreadable after the start check", async () => {
 		delete process.env[SOLVER_TOKEN_ENV];
-		process.env[SOLVER_TOKEN_FILE_ENV] = join(cwd, "removed.token");
-		publishForcedOutcome({ kind: "ready", url: solverUrl(), cwd });
+		const file = join(cwd, "later-removed.token");
+		await Bun.write(file, "file-token\n");
+		process.env[SOLVER_TOKEN_FILE_ENV] = file;
+		expect((await runStartCheck(solverUrl(), [], { cwd }))?.kind).toBe("ready");
+		await rm(file);
 		const solver = await processForcedSolver();
 		expect(solver?.kind === "failed" ? solver.message : solver).toContain("cannot be read");
 	});

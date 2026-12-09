@@ -1,6 +1,7 @@
+import { isMainThread } from "node:worker_threads";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { isRecord, postmortem } from "@oh-my-pi/pi-utils";
-import { parseSolverUrl, probeSolver, type SolverEndpoint } from "./afk-solver.ts";
+import { parseSolverUrl, probeSolver, type SolverEndpoint, shownSolverUrl } from "./afk-solver.ts";
 import { errorText } from "./errors.ts";
 import { readSolverToken } from "./settings.ts";
 
@@ -18,6 +19,10 @@ export type ForcedOutcome =
 	| { readonly kind: "off" }
 	| { readonly kind: "ready"; readonly url: string; readonly cwd: string }
 	| { readonly kind: "failed"; readonly message: string };
+
+declare global {
+	var ompAskNgForcedOutcome: ForcedOutcome | undefined;
+}
 
 export interface ForcedSolverState {
 	current(): Promise<ForcedSolver>;
@@ -39,32 +44,36 @@ function refusal(subject: string, reason: string): string {
 	return `omp-ask-ng: ${subject} failed its start check, so omp will not start and no ask falls back to a user form or a subagent. Reason: ${reason}`;
 }
 
-function flagWithoutValue(argv: readonly string[]): boolean {
+function flagGiven(flag: unknown, argv: readonly string[]): boolean {
+	if (typeof flag === "string") return true;
 	const end = argv.indexOf("--");
 	return (end < 0 ? argv : argv.slice(0, end)).includes(`--${SOLVER_FLAG}`);
 }
 
 export async function checkForcedSolver(flag: unknown, argv: readonly string[], scope: Scope): Promise<ForcedOutcome> {
+	if (!flagGiven(flag, argv)) return { kind: "off" };
 	const raw = typeof flag === "string" ? flag.trim() : "";
 	if (raw === "") {
-		if (typeof flag !== "string" && !flagWithoutValue(argv)) return { kind: "off" };
 		return {
 			kind: "failed",
 			message: refusal(`--${SOLVER_FLAG} without a URL`, `the flag has no value; pass --${SOLVER_FLAG} <url> or --${SOLVER_FLAG}=<url>.`),
 		};
 	}
+	const subject = `--${SOLVER_FLAG} ${shownSolverUrl(raw)}`;
 	const endpoint = await solverEndpoint(raw, scope);
-	if (!endpoint.ok) return { kind: "failed", message: refusal(`--${SOLVER_FLAG} ${raw}`, endpoint.error) };
+	if (!endpoint.ok) return { kind: "failed", message: refusal(subject, endpoint.error) };
 	const health = await probeSolver(endpoint.endpoint);
-	if (!health.ok) return { kind: "failed", message: refusal(`--${SOLVER_FLAG} ${raw}`, health.error) };
+	if (!health.ok) return { kind: "failed", message: refusal(subject, health.error) };
 	return { kind: "ready", url: endpoint.endpoint.base.href, cwd: scope.cwd };
 }
 
 export function publishForcedOutcome(outcome: ForcedOutcome): void {
-	process.env[FORCED_OUTCOME_ENV] = JSON.stringify({ pid: process.pid, ...outcome });
+	globalThis.ompAskNgForcedOutcome = outcome;
+	if (outcome.kind === "off") delete process.env[FORCED_OUTCOME_ENV];
+	else process.env[FORCED_OUTCOME_ENV] = JSON.stringify({ pid: process.pid, ...outcome });
 }
 
-function publishedOutcome(): ForcedOutcome | undefined {
+function inheritedOutcome(): ForcedOutcome | undefined {
 	const raw = process.env[FORCED_OUTCOME_ENV];
 	if (raw === undefined) return undefined;
 	let value: unknown;
@@ -75,8 +84,6 @@ function publishedOutcome(): ForcedOutcome | undefined {
 	}
 	if (!isRecord(value) || value.pid !== process.pid) return undefined;
 	switch (value.kind) {
-		case "off":
-			return { kind: "off" };
 		case "ready":
 			return typeof value.url === "string" && typeof value.cwd === "string" ? { kind: "ready", url: value.url, cwd: value.cwd } : undefined;
 		case "failed":
@@ -86,8 +93,12 @@ function publishedOutcome(): ForcedOutcome | undefined {
 	}
 }
 
+function imageOutcome(): ForcedOutcome | undefined {
+	return isMainThread ? globalThis.ompAskNgForcedOutcome : inheritedOutcome();
+}
+
 export async function processForcedSolver(): Promise<ForcedSolver | undefined> {
-	const outcome = publishedOutcome();
+	const outcome = imageOutcome();
 	if (outcome === undefined) return undefined;
 	switch (outcome.kind) {
 		case "off":
@@ -98,6 +109,13 @@ export async function processForcedSolver(): Promise<ForcedSolver | undefined> {
 			return endpoint.ok ? { kind: "ready", endpoint: endpoint.endpoint } : { kind: "failed", message: endpoint.error };
 		}
 	}
+}
+
+export async function runStartCheck(flag: unknown, argv: readonly string[], scope: Scope): Promise<ForcedOutcome | undefined> {
+	if (imageOutcome() !== undefined) return undefined;
+	const outcome = await checkForcedSolver(flag, argv, scope);
+	publishForcedOutcome(outcome);
+	return outcome;
 }
 
 async function refuseStartup(ctx: ExtensionContext, message: string): Promise<void> {
@@ -118,16 +136,15 @@ export function installForcedSolver(pi: ExtensionAPI): ForcedSolverState {
 			"Route every ask of this omp process to the external AFK solver at this http(s) URL; omp refuses to start when its GET /v1/health check fails",
 	});
 	pi.on("session_start", async (_event, ctx) => {
-		if (ctx.agent.kind !== "main" || publishedOutcome() !== undefined) return;
-		const outcome = await checkForcedSolver(pi.getFlag(SOLVER_FLAG), process.argv, ctx);
-		publishForcedOutcome(outcome);
-		if (outcome.kind === "failed") await refuseStartup(ctx, outcome.message);
+		if (ctx.agent.kind !== "main") return;
+		const outcome = await runStartCheck(pi.getFlag(SOLVER_FLAG), process.argv, ctx);
+		if (outcome?.kind === "failed") await refuseStartup(ctx, outcome.message);
 	});
 	return {
 		async current() {
 			const solver = await processForcedSolver();
 			if (solver !== undefined) return solver;
-			return typeof pi.getFlag(SOLVER_FLAG) === "string"
+			return flagGiven(pi.getFlag(SOLVER_FLAG), process.argv)
 				? { kind: "failed", message: `omp-ask-ng: the --${SOLVER_FLAG} health check has not run in this session.` }
 				: { kind: "off" };
 		},
