@@ -109,16 +109,31 @@ function stepwiseSse(chunks: readonly string[], heard: Heard): Response {
 	return new Response(stream, { headers: { "content-type": "text/event-stream" } });
 }
 
-function truncatingSolver(head: string): Bun.TCPSocketListener<undefined> {
-	return Bun.listen({
+function rawReply(status: string, type: string, body: string, length = encoder.encode(body).length): string {
+	return `HTTP/1.1 ${status}\r\ncontent-type: ${type}\r\ncontent-length: ${length}\r\nconnection: close\r\n\r\n${body}`;
+}
+
+function socketSolver(replies: readonly string[]): {
+	readonly listener: Bun.TCPSocketListener<{ replied: boolean }>;
+	readonly requests: string[];
+} {
+	const requests: string[] = [];
+	const listener = Bun.listen<{ replied: boolean }>({
 		hostname: "127.0.0.1",
 		port: 0,
 		socket: {
-			data(socket) {
-				socket.end(`HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 100\r\n\r\n${head}`);
+			open(socket) {
+				socket.data = { replied: false };
+			},
+			data(socket, chunk) {
+				if (socket.data.replied) return;
+				socket.data.replied = true;
+				requests.push(chunk.toString().split("\r\n", 1)[0] ?? "");
+				socket.end(replies[requests.length - 1] ?? rawReply("500 Internal Server Error", "text/plain", "no reply scripted"));
 			},
 		},
 	});
+	return { listener, requests };
 }
 
 async function deadPort(): Promise<number> {
@@ -280,14 +295,14 @@ describe("solveAsk direct JSON", () => {
 	});
 
 	it("fails instead of throwing when the connection drops while the JSON body is read", async () => {
-		const truncating = truncatingSolver('{"answer":"half');
-		const base = `http://127.0.0.1:${truncating.port}`;
+		const solver = socketSolver([rawReply("200 OK", "application/json", '{"answer":"half', 100)]);
+		const base = `http://127.0.0.1:${solver.listener.port}`;
 		try {
 			const solved = await solveAsk({ base: new URL(`${base}/`), token: undefined }, baseAsk(), {});
 			expect(solved.kind).toBe("failed");
 			if (solved.kind === "failed") expect(solved.error).toContain(base);
 		} finally {
-			truncating.stop(true);
+			solver.listener.stop(true);
 		}
 	});
 });
@@ -355,10 +370,11 @@ describe("solveAsk event streams", () => {
 		expect(statuses).toEqual([]);
 	});
 
-	it("fails on an answer event whose answer is blank", async () => {
+	it("fails on an answer event whose answer is blank, without polling for another", async () => {
 		handler = () => sseResponse(['event: answer\ndata: {"answer":"  "}\n\n']);
-		const solved = await solveAsk(endpoint(), baseAsk(), {});
-		expect(solved.kind).toBe("failed");
+		const solved = await solveAsk(endpoint(), baseAsk(), { pollIntervalMs: 10 });
+		expect(solved.kind === "failed" ? solved.error : solved).toContain("without a non-empty answer");
+		expect(received.map((entry) => entry.method)).toEqual(["POST"]);
 	});
 
 	it("fails with the remote reason on an error event", async () => {
@@ -424,6 +440,23 @@ describe("solveAsk recovery polling", () => {
 		expect(received.filter((entry) => entry.method === "GET" && entry.pathname === "/v1/asks/ask-1")).toHaveLength(5);
 	});
 
+	it("counts a poll whose body breaks off as one failed poll and keeps polling", async () => {
+		const solver = socketSolver([
+			rawReply("200 OK", "text/event-stream", 'event: status\ndata: {"message":"started"}\n\n'),
+			rawReply("200 OK", "application/json", '{"status":"ans', 100),
+			rawReply("200 OK", "application/json", '{"status":"answered","answer":"after a broken poll"}'),
+		]);
+		try {
+			const solved = await solveAsk({ base: new URL(`http://127.0.0.1:${solver.listener.port}/`), token: undefined }, baseAsk(), {
+				pollIntervalMs: 10,
+			});
+			expect(solved).toEqual({ kind: "answered", answer: "after a broken poll" });
+			expect(solver.requests).toEqual(["POST /v1/asks HTTP/1.1", "GET /v1/asks/ask-1 HTTP/1.1", "GET /v1/asks/ask-1 HTTP/1.1"]);
+		} finally {
+			solver.listener.stop(true);
+		}
+	});
+
 	it("fails when the polled ask is gone", async () => {
 		handler = (request) => {
 			if (request.method === "POST") return sseResponse(['event: status\ndata: {"message":"started"}\n\n']);
@@ -462,6 +495,18 @@ describe("solveAsk accepted asks", () => {
 		const solved = await solveAsk(endpoint(undefined, "/broker"), baseAsk(), {});
 		expect(solved).toEqual({ kind: "answered", answer: "prefixed answer" });
 		expect(received.map((entry) => entry.pathname)).toEqual(["/broker/v1/asks", "/broker/events/remote-3"]);
+	});
+
+	it("fails instead of throwing when the connection drops while the 202 body is read", async () => {
+		const solver = socketSolver([rawReply("202 Accepted", "application/json", '{"id":"remote-1","eventsUrl":"/ev', 100)]);
+		const base = `http://127.0.0.1:${solver.listener.port}`;
+		try {
+			const solved = await solveAsk({ base: new URL(`${base}/`), token: undefined }, baseAsk(), {});
+			expect(solved.kind === "failed" ? solved.error : solved).toContain(base);
+			expect(solver.requests).toEqual(["POST /v1/asks HTTP/1.1"]);
+		} finally {
+			solver.listener.stop(true);
+		}
 	});
 
 	it("fails on a 202 body without an id", async () => {

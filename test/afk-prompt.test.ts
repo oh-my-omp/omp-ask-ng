@@ -127,7 +127,33 @@ describe("renderAskPrompt", () => {
 	});
 
 	it("names a non-picture demo file and says its content is not included, without a link the reader cannot open", () => {
-		expect(prompt).toContain(`\`${join(dir, "notes.txt")}\``);
+		const line = prompt.split("\n").find((text) => text.includes(join(dir, "notes.txt")));
+		expect(line).toContain("content is not included");
+		expect(prompt).not.toContain("plain notes");
 		expect(prompt).not.toContain("file://");
+	});
+});
+
+describe("renderAskPrompt inline code", () => {
+	it("keeps backticks and spaces at the edges of a source name or a path as written", async () => {
+		const quoted: AskQuestion = {
+			...question,
+			brief: {
+				where: "here",
+				what: "this",
+				how: "so",
+				evidence: [
+					{ kind: "text", source: "run `x`", text: "x" },
+					{ kind: "file", path: " spaced " },
+					{ kind: "file", path: " \t " },
+					{ kind: "file", path: "   " },
+				],
+			},
+		};
+		const text = await renderAskPrompt(await loadAskBundle([quoted], dir), { cwd: dir });
+		expect(text).toContain("quoted from `` run `x` `` by the agent");
+		expect(text).toContain("**Evidence — `  spaced  `** — could not be read");
+		expect(text).toContain("**Evidence — `  \t  `** — could not be read");
+		expect(text).toContain("**Evidence — `   `** — could not be read");
 	});
 });

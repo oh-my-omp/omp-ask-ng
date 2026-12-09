@@ -66,7 +66,7 @@ describe("native plugin settings", () => {
 		expect(await readReadabilityJudge({ cwd })).toBe(true);
 	});
 
-	it("answers /afk asks with the read-only subagent by default, keeps defer and proxy, and rejects anything else", async () => {
+	it("defaults afk.askPolicy to subagent, reads defer and proxy, and rejects any other value", async () => {
 		await override({});
 		expect(await readAfkPolicy({ cwd })).toBe("subagent");
 		await override({ "afk.askPolicy": "defer" });
