@@ -27,13 +27,19 @@ flowchart LR
   v -- ok --> u{route}
   u -- "--afk-solver, or /afk with afk.solverUrl" --> s["Markdown prompt to the HTTP solver"]
   u -- "/afk with policy subagent" --> sa["Markdown prompt to a read-only subagent"]
+  u -- "failed --afk-solver start, or a bad afk.solverUrl or token" --> z["error result: record a blocker, no form"]
   s --> n["free-text reply, marked as not the user's answer"]
   sa --> n
+  s -- failure --> z
+  sa -- failure --> z
   u -- "no /afk, or /afk with policy defer or proxy" --> i{"ctx.invokeTool present"}
   i -- no --> e
   i -- yes --> r{readability check}
   r -- "hard to read" --> e
-  r -- "readable, off, no judge or retry" --> f[read evidence and demos, compile form]
+  r -- "readable, off, no judge or retry" --> p{away policy}
+  p -- "defer, first time asked" --> d[postponed, no form]
+  p -- "proxy, advisors decide" --> pd[advisor decision, no form]
+  p -- "none, defer asked again, or proxy needs the user" --> f[read evidence and demos, compile form]
   f --> h["ctx.invokeTool({html})"]
   h --> a[host AskToolDetails]
   a --> x[result text rewritten for the model]
@@ -70,14 +76,15 @@ Right after validation, `src/afk-route.ts#routeOf` decides who answers, before t
 | active `/afk` goal and `afk.solverUrl` set | the external solver; an invalid URL or unreadable token file is an error result |
 | active `/afk` goal, `afk.askPolicy` `subagent` (the default) | a read-only subagent |
 | active `/afk` goal, `afk.askPolicy` `defer` or `proxy` | the user-form path with that away policy |
-| anything else | the user form |
+| active `/afk` goal with an `afk.solverUrl` that is not a string, or an `afk.askPolicy` other than `subagent`, `defer` or `proxy` | an error result |
+| no active `/afk` goal and no `--afk-solver` | the user form |
 
-- **Natural language out and in.** The solver and subagent routes read evidence and demos from disk the way the form does (`src/afk-prompt.ts#loadAskBundle`, which the form path also uses) and write the whole batch as one self-contained Markdown prompt (`renderAskPrompt`): brief, evidence lines with their numbers, quoted text, small pictures as data URIs, demos, and each option's tradeoff, holds-when, cost and recommendation. The reader may run on another machine and sees no file system. The reply is free text and need not name an option. The result puts it under a line saying it is not the user's answer and grants no permission, `details.afk` names the source for the card, and inside an active goal it is recorded with the decision kind `solver` or `subagent` for the end report.
+- **Natural language out and in.** The solver and subagent routes read evidence and demos from disk the way the form does (`src/afk-prompt.ts#loadAskBundle`, which the form path also uses) and write the whole batch as one Markdown prompt (`renderAskPrompt`): brief, evidence lines with their numbers, quoted text, pictures up to 256 KiB as data URIs, frames demos, and each option's tradeoff, holds-when, cost and recommendation. The reader may run on another machine and sees no file system, so a prompt never points it at a path or a `file://` URL to open: any other evidence or demo file is named with a note that its content is not included. The reply is free text and need not name an option. The result puts it under a line saying it is not the user's answer and grants no permission, `details.afk` names the source for the card, and inside an active goal it is recorded with the decision kind `solver` or `subagent` for the end report.
 - **No fallback.** A solver or subagent failure is an error result that tells the agent to record a blocker and continue; it never opens a form or switches to another route, because an unattended session has nobody to answer a form.
 - **No readability check.** The check asks whether a person who sees only the dialog can follow it. A solver or subagent gets the full technical text and the evidence, and a rewrite for a lay reader removes the detail an automated answer needs; in the session behind #71 such a rejection was followed by a form that blocked an unattended goal for almost two hours.
-- **`--afk-solver`.** The flag is registered with `pi.registerFlag`, so omp parses it instead of refusing it as unknown. `src/afk-forced.ts` reads it at the main session's `session_start`, which omp emits before the first turn, reads the token and calls `GET /v1/health`. A failed check writes the error to stderr and the UI and exits with status 1 through `postmortem.quit`, the host's own cleanup-then-exit path. `ctx.shutdown()` cannot carry the failure: interactive mode quits with status 0 and print mode treats it as a no-op, so the first turn would still run.
-- **HTTP client.** `src/afk-solver.ts` only makes outgoing requests. It reads a `200` JSON answer, parses a `200` event stream itself (comments ignored, `status` events passed to the tool's `onUpdate`), and for a stream that ends without a final event, or a `202` without a usable event stream, polls `GET /v1/asks/:id`. Network failures and `5xx` while polling are retried five times in a row; any other `4xx` ends the ask with an error. An abort sends `DELETE /v1/asks/:id` with a two-second limit, then aborts the call.
-- **Subagent.** `src/afk-subagent.ts` runs one turn of the `afk:subagent` agent (a project agent of that name replaces the bundled definition, as for the advisor roles) through `src/read-only-agent.ts`, the runner the `proxy` advisors also use: read, grep and glob inside the working directory and one final yield of `{ answer }`; `ask` and every writing tool are blocked. Its message is the AFK intent the advisors get (the objective and the segment's human input, marked as evidence) followed by the Markdown prompt. Its instructions have it refuse any question that needs explicit user authorization, credentials or a host change outside the goal, and tell the agent to record a blocker and continue with other work.
+- **`--afk-solver`.** The flag is registered with `pi.registerFlag`, so omp parses it instead of refusing it as unknown. omp's parser drops an extension flag that no value follows, so the plugin also looks for the bare flag in `process.argv` before the first `--` and refuses to start when it is there without a value. The outcome of the check is kept for the process, not the session: task subagents run in sessions of their own with fresh flag values, and their asks go to the same solver. `src/afk-forced.ts` reads it at the main session's `session_start`, which omp emits before the first turn, reads the token and calls `GET /v1/health`. A failed check writes the error to stderr and the UI and exits with status 1 through `postmortem.quit`, the host's own cleanup-then-exit path. `ctx.shutdown()` cannot carry the failure: interactive mode quits with status 0 and print mode treats it as a no-op, so the first turn would still run.
+- **HTTP client.** `src/afk-solver.ts` only makes outgoing requests. It reads a `200` JSON answer, parses a `200` event stream itself (comments ignored, `status` events passed to the tool's `onUpdate`), and for a stream that ends without a final event, or a `202` without a usable event stream, polls `GET /v1/asks/:id`. A network failure, a `5xx` or a reply that is not JSON counts as a failed poll, a reply showing the ask still pending resets the count, and the fifth failed poll in a row ends the ask with an error; any other `4xx` ends it at once. A pending ask is polled until it ends or the call is aborted, with no overall time limit, since a solver may take hours to decide. A connection that drops while a reply is read ends the ask with an error. A relative `eventsUrl` is resolved under the base URL's path. An abort sends `DELETE /v1/asks/:id` with a two-second limit, then aborts the call; the id is the one a `202` reply named, since the events and polls of that ask use it too, and the `askId` before such a reply.
+- **Subagent.** `src/afk-subagent.ts` runs one turn of the `afk:subagent` agent (a project agent of that name replaces the bundled definition, as for the advisor roles) through `src/read-only-agent.ts`, the runner the `proxy` advisors also use: read, grep and glob inside the working directory and one final yield of `{ answer }`, accepted only after at least one of them succeeded; `ask` and every writing tool are blocked. Its message is the AFK intent the advisors get (the objective and the segment's human input, marked as evidence) followed by the Markdown prompt. Its instructions have it refuse any question that needs explicit user authorization, credentials or a host change outside the goal, and tell the agent to record a blocker and continue with other work.
 
 ## The rule in an invoked skill
 
@@ -133,9 +140,9 @@ src/result.ts       the host result with the model's answer text and labels, and
 src/render.ts       the transcript card in omp's classic terminal: head row, questions, answers, option notes, timeout notice; nothing in Tern's view
 src/settings.ts     the plugin settings (afk.askPolicy, afk.solverUrl, afk.solverToken, readability.judge) and the solver token sources
 src/afk-route.ts    who answers an ask: forced solver, configured solver, subagent, away policy or user form
-src/afk-forced.ts   the --afk-solver flag, its health check at session start and the refusal to start
+src/afk-forced.ts   the --afk-solver flag, its health check at session start, the refusal to start, and the outcome kept for the process
 src/afk-solver.ts   the HTTP v1 solver client: health, asks as JSON, event stream or 202, polling, cancel
-src/afk-prompt.ts   evidence and demos read for an ask, and the batch written as self-contained Markdown
+src/afk-prompt.ts   evidence and demos read for an ask, and the batch written as Markdown that needs no file system
 src/afk-subagent.ts the implicit read-only subagent that answers an /afk ask in plain language
 src/read-only-agent.ts the read-only subagent runner shared by the subagent and the proxy advisors
 src/afk-goal.ts     the /afk command, its goal segment, recorded decisions and the end report
