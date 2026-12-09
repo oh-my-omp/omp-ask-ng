@@ -9,7 +9,7 @@ import { tr } from "./omomp-shared/i18n.ts";
 import { omompTool } from "./omomp-shared/tool-entry.ts";
 import { openAdvisor } from "./src/afk-advisor.ts";
 import { sessionArbiter } from "./src/afk-arbiter.ts";
-import { type ForcedSolverState, installForcedSolver } from "./src/afk-forced.ts";
+import { type ForcedSolver, type ForcedSolverState, installForcedSolver } from "./src/afk-forced.ts";
 import { type AfkGoal, installAfkGoal } from "./src/afk-goal.ts";
 import { loadAskBundle, renderAskPrompt } from "./src/afk-prompt.ts";
 import { AfkHumanRequired, type Discussion, proxyAsk } from "./src/afk-proxy.ts";
@@ -83,7 +83,7 @@ function notAnswered(headline: string, reason: string | undefined): string {
 type SolverRoute = Extract<Route, { kind: "solver" }>;
 
 function automaticText(header: string, answer: string): string {
-	return `${header} The user did not answer; this reply is not the user's answer and grants no permission.\n\n${answer}`;
+	return `${header} The user did not answer; this reply is not the user's answer and grants no permission. Record each question it declines as a blocker and continue with other reachable work.\n\n${answer}`;
 }
 
 async function solverAsk(
@@ -154,8 +154,9 @@ async function ask(
 	onUpdate: AgentToolUpdateCallback<AskDetails> | undefined,
 ): Promise<AgentToolResult<AskDetails>> {
 	const steering = ctx.toolContext?.toolCall?.steeringSignal;
-	const unattended = routing.forced.current().kind === "ready" || routing.afk.active(ctx) !== undefined;
-	if (steering === undefined || !unattended) return routeAsk(routing, ctx, askId, params, signal, onUpdate);
+	const forced = await routing.forced.current();
+	const unattended = forced.kind === "ready" || routing.afk.active(ctx) !== undefined;
+	if (steering === undefined || !unattended) return routeAsk(routing.backends, routing.afk, forced, ctx, askId, params, signal, onUpdate);
 	const user = new AbortController();
 	const onSteer = () => {
 		if (steering.reason === "user") user.abort(new ToolAbortError("Ask interrupted by message"));
@@ -165,14 +166,16 @@ async function ask(
 	try {
 		const until = signal ? AbortSignal.any([signal, user.signal]) : user.signal;
 		until.throwIfAborted();
-		return await routeAsk(routing, ctx, askId, params, until, onUpdate);
+		return await routeAsk(routing.backends, routing.afk, forced, ctx, askId, params, until, onUpdate);
 	} finally {
 		steering.removeEventListener("abort", onSteer);
 	}
 }
 
 async function routeAsk(
-	routing: Routing,
+	backends: AskBackends,
+	afk: AfkGoal,
+	forced: ForcedSolver,
 	ctx: ExtensionContext,
 	askId: string,
 	params: AskParamsWire,
@@ -182,8 +185,7 @@ async function routeAsk(
 	const checked = parseParams(params);
 	if (!checked.ok) return rejectedResult(checked.problems);
 	const questions = checked.questions;
-	const { afk } = routing;
-	const route = await routeOf(routing.forced.current(), afk.active(ctx), ctx);
+	const route = await routeOf(forced, afk.active(ctx), ctx);
 	signal?.throwIfAborted();
 	switch (route.kind) {
 		case "refused":
@@ -194,9 +196,9 @@ async function routeAsk(
 			if (afk.active(ctx) !== route.goal) throw new ToolAbortError("AFK goal is no longer active");
 			return subagentAsk(afk, ctx, route.goal, questions, signal);
 		case "away":
-			return humanAsk(routing.backends, afk, ctx, questions, route.away, signal, onUpdate);
+			return humanAsk(backends, afk, ctx, questions, route.away, signal, onUpdate);
 		case "human":
-			return humanAsk(routing.backends, afk, ctx, questions, undefined, signal, onUpdate);
+			return humanAsk(backends, afk, ctx, questions, undefined, signal, onUpdate);
 	}
 }
 

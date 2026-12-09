@@ -35,7 +35,7 @@ function backtickRun(text: string): number {
 
 function inlineCode(text: string): string {
 	const ticks = "`".repeat(backtickRun(text) + 1);
-	const pad = text.startsWith("`") || text.endsWith("`") || (text.startsWith(" ") && text.endsWith(" ") && text.trim() !== "") ? " " : "";
+	const pad = text.startsWith("`") || text.endsWith("`") || (text.startsWith(" ") && text.endsWith(" ") && /[^ ]/.test(text)) ? " " : "";
 	return `${ticks}${pad}${text}${pad}${ticks}`;
 }
 

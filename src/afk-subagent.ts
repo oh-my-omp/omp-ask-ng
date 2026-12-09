@@ -42,7 +42,7 @@ async function acceptAnswer(data: unknown, investigated: boolean): Promise<Accep
 	return { ok: true, value: answer };
 }
 
-const ROLE: ReadOnlyRole<string> = {
+export const SUBAGENT_ROLE: ReadOnlyRole<string> = {
 	name: "afk:subagent",
 	label: "AFK subagent",
 	idPrefix: "AfkSubagent",
@@ -55,7 +55,7 @@ const ROLE: ReadOnlyRole<string> = {
 export async function subagentAnswer(ctx: ExtensionContext, prompt: string, signal: AbortSignal | undefined): Promise<string> {
 	const active = signal ?? new AbortController().signal;
 	active.throwIfAborted();
-	const agent = await openReadOnlyAgent(ctx, ROLE, active);
+	const agent = await openReadOnlyAgent(ctx, SUBAGENT_ROLE, active);
 	let answer: string;
 	try {
 		answer = await agent.turn([advisorIntent(ctx), EVIDENCE_NOTE, prompt].join("\n\n"));

@@ -42,10 +42,14 @@ export interface ReadOnlyAgent<T> {
 
 type Block = { readonly block: true; readonly reason: string };
 
-interface Gate<T> {
+export interface Gate<T> {
 	investigated: boolean;
 	bound: boolean;
 	accepted: T | undefined;
+}
+
+export function openGate<T>(): Gate<T> {
+	return { bound: false, investigated: false, accepted: undefined };
 }
 
 interface Scope {
@@ -95,14 +99,24 @@ async function checkYield<T>(gate: Gate<T>, role: ReadOnlyRole<T>, input: unknow
 	return undefined;
 }
 
-async function decide<T>(gate: Gate<T>, scope: Scope, role: ReadOnlyRole<T>, toolName: string, input: unknown): Promise<Block | undefined> {
+export function noteToolResult<T>(gate: Gate<T>, toolName: string, isError: boolean): void {
+	if (!isError && (toolName === "read" || toolName === "grep" || toolName === "glob")) gate.investigated = true;
+}
+
+export async function guardToolCall<T>(
+	gate: Gate<T>,
+	root: string,
+	role: ReadOnlyRole<T>,
+	toolName: string,
+	input: unknown,
+): Promise<Block | undefined> {
 	switch (toolName) {
 		case "yield":
 			return checkYield(gate, role, input);
 		case "read":
 		case "grep":
 		case "glob": {
-			const problem = await workspaceToolProblem(scope.root, toolName, input);
+			const problem = await workspaceToolProblem(root, toolName, input);
 			return problem === undefined ? undefined : block(problem);
 		}
 		default:
@@ -113,10 +127,8 @@ async function decide<T>(gate: Gate<T>, scope: Scope, role: ReadOnlyRole<T>, too
 function guardExtension<T>(gate: Gate<T>, scope: Scope, role: ReadOnlyRole<T>): PreparedExtension {
 	const factory: ExtensionFactory = (pi) => {
 		gate.bound = true;
-		pi.on("tool_result", (event) => {
-			if (!event.isError && (event.toolName === "read" || event.toolName === "grep" || event.toolName === "glob")) gate.investigated = true;
-		});
-		pi.on("tool_call", (event) => decide(gate, scope, role, event.toolName, event.input));
+		pi.on("tool_result", (event) => noteToolResult(gate, event.toolName, event.isError));
+		pi.on("tool_call", (event) => guardToolCall(gate, scope.root, role, event.toolName, event.input));
 	};
 	return { path: EXTENSION_SOURCE, resolvedPath: EXTENSION_SOURCE, factory, error: null };
 }
@@ -185,7 +197,7 @@ export async function openReadOnlyAgent<T>(ctx: ExtensionContext, role: ReadOnly
 	const cleanup = (): Promise<void> => rm(artifactsDir, { recursive: true, force: true });
 	try {
 		const id = `${role.idPrefix}-${Snowflake.next()}`;
-		const gate: Gate<T> = { bound: false, investigated: false, accepted: undefined };
+		const gate = openGate<T>();
 		const extension = guardExtension(gate, scope, role);
 		let started = false;
 		let closed = false;

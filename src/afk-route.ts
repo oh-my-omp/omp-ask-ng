@@ -2,7 +2,7 @@ import type { ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import type { ForcedSolver } from "./afk-forced.ts";
 import { parseSolverUrl, type SolverEndpoint } from "./afk-solver.ts";
 import { errorText } from "./errors.ts";
-import { readAfkPolicy, readSolverToken, readSolverUrl } from "./settings.ts";
+import { type AfkPolicy, readAfkPolicy, readSolverToken, readSolverUrl } from "./settings.ts";
 
 export type AwayPolicy = { readonly policy: "defer" | "proxy"; readonly goal: string };
 
@@ -40,7 +40,12 @@ export async function routeOf(forced: ForcedSolver, goal: string | undefined, sc
 		}
 		return { kind: "solver", endpoint: { base: parsed.base, token }, goal };
 	}
-	const policy = await readAfkPolicy(scope);
+	let policy: AfkPolicy;
+	try {
+		policy = await readAfkPolicy(scope);
+	} catch (error) {
+		return { kind: "refused", message: errorText(error) };
+	}
 	switch (policy) {
 		case "subagent":
 			return { kind: "subagent", goal };

@@ -335,61 +335,47 @@ async function followStream(
 	}
 }
 
+type PollReply =
+	| { readonly kind: "failed-poll"; readonly error: string }
+	| { readonly kind: "final"; readonly solved: Solved }
+	| { readonly kind: "body"; readonly value: unknown };
+
+async function pollOnce(endpoint: SolverEndpoint, url: URL, signal: AbortSignal | undefined): Promise<PollReply> {
+	try {
+		const response = await fetch(url, { headers: requestHeaders(endpoint, "application/json", false), signal });
+		if (response.status === 401 || response.status === 403) {
+			await discard(response);
+			return { kind: "final", solved: { kind: "failed", error: authError("GET", url, response.status) } };
+		}
+		if (response.status >= 500) return { kind: "failed-poll", error: `HTTP ${response.status}: ${snippetOf(await response.text())}` };
+		if (!response.ok) return { kind: "final", solved: { kind: "failed", error: await statusFailure("GET", url, response) } };
+		const parsed = parseJson(await response.text());
+		return parsed.ok ? { kind: "body", value: parsed.value } : { kind: "failed-poll", error: `invalid JSON: ${parsed.error}` };
+	} catch (error) {
+		if (signal?.aborted) throw error;
+		return { kind: "failed-poll", error: networkText(error) };
+	}
+}
+
 async function pollAsk(endpoint: SolverEndpoint, id: string, options: SolveOptions, signal: AbortSignal | undefined): Promise<Solved> {
 	const url = endpointUrl(endpoint.base, `/v1/asks/${encodeURIComponent(id)}`);
 	const interval = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
 	let failures = 0;
-	let lastError = "";
 	for (;;) {
-		let response: Response | undefined;
-		try {
-			response = await fetch(url, { headers: requestHeaders(endpoint, "application/json", false), signal });
-		} catch (error) {
-			if (signal?.aborted) throw error;
-			lastError = networkText(error);
-		}
-		if (response === undefined) {
+		const reply = await pollOnce(endpoint, url, signal);
+		if (reply.kind === "final") return reply.solved;
+		if (reply.kind === "failed-poll") {
 			failures += 1;
 			if (failures >= MAX_RECOVERY_FAILURES) {
 				return {
 					kind: "failed",
-					error: `Recovery polling GET ${url.href} failed ${failures} times in a row; the last error was: ${lastError}.`,
+					error: `Recovery polling GET ${url.href} failed ${failures} times in a row; the last error was: ${reply.error}.`,
 				};
 			}
 			await sleep(interval, undefined, { signal });
 			continue;
 		}
-		if (response.status === 401 || response.status === 403) {
-			await discard(response);
-			return { kind: "failed", error: authError("GET", url, response.status) };
-		}
-		if (response.status >= 500) {
-			lastError = `HTTP ${response.status}: ${snippetOf(await response.text())}`;
-			failures += 1;
-			if (failures >= MAX_RECOVERY_FAILURES) {
-				return {
-					kind: "failed",
-					error: `Recovery polling GET ${url.href} failed ${failures} times in a row; the last error was: ${lastError}.`,
-				};
-			}
-			await sleep(interval, undefined, { signal });
-			continue;
-		}
-		if (!response.ok) return { kind: "failed", error: await statusFailure("GET", url, response) };
-		const parsed = parseJson(await response.text());
-		if (!parsed.ok) {
-			lastError = `invalid JSON: ${parsed.error}`;
-			failures += 1;
-			if (failures >= MAX_RECOVERY_FAILURES) {
-				return {
-					kind: "failed",
-					error: `Recovery polling GET ${url.href} failed ${failures} times in a row; the last error was: ${lastError}.`,
-				};
-			}
-			await sleep(interval, undefined, { signal });
-			continue;
-		}
-		const object = record(parsed.value);
+		const object = record(reply.value);
 		if (object === undefined) {
 			return { kind: "failed", error: `Recovery polling GET ${url.href} returned a JSON value that is not an object.` };
 		}
