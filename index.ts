@@ -230,6 +230,7 @@ async function humanAsk(
 	let postponed: readonly AskQuestion[] = [];
 	if (away !== undefined) {
 		const token = away.goal;
+		signal?.throwIfAborted();
 		if (afk.active(ctx) !== token) throw new ToolAbortError("AFK goal is no longer active");
 		switch (away.policy) {
 			case "defer": {

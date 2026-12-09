@@ -27,6 +27,7 @@ interface Script {
 	readonly advise?: (side: Side, round: number) => Report | Promise<Report>;
 	readonly rule?: (attempt: number, prompt: string) => string | Promise<string>;
 	readonly answer?: (prompt: string) => string | Promise<string>;
+	readonly onJudge?: () => void;
 }
 
 interface Call {
@@ -76,6 +77,7 @@ function traced(script: Script): Trace {
 		model: "judge",
 		complete: async () => {
 			log.push("judge");
+			script.onJudge?.();
 			const jargon = script.judge === "reject" ? "yes" : "no";
 			return { text: ["actor: yes", "unshown: no", `jargon: ${jargon}`, "known: yes", "said: yes"].join("\n") };
 		},
@@ -500,6 +502,21 @@ describe("retries", () => {
 		expect(readabilityRejected(next)).toBe(true);
 		expect(trace.calls.map((entry) => entry.judged > 0)).toEqual([true, false, true]);
 		expect(session.forms).toHaveLength(1);
+		expect(cleanTrace(session, trace)).toEqual(CLEAN);
+	});
+
+	it("throws the abort instead of deferring when the ask is aborted while the readability judge passes it", async () => {
+		const controller = new AbortController();
+		const { session, trace } = await start(
+			{ judge: "pass", onJudge: () => controller.abort(new Error("aborted during the readability check")) },
+			{ "afk.askPolicy": "defer", "readability.judge": true },
+		);
+		await session.command("afk", OBJECTIVE);
+		const outcome = await call(session, trace, asking("cache"), { signal: controller.signal });
+
+		expect(thrown(outcome)).toBe("aborted during the readability check");
+		expect(session.customEntries(DECISION)).toEqual([]);
+		expect(session.forms).toEqual([]);
 		expect(cleanTrace(session, trace)).toEqual(CLEAN);
 	});
 
