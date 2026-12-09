@@ -40,7 +40,9 @@
 		}
 	},
 	"scripts": {
-		"check": "biome check . && tsc --noEmit -p tsconfig.json",
+		"typecheck": "tsc --noEmit -p tsconfig.json",
+		"lint": "biome check .",
+		"check": "bun run lint && bun run typecheck",
 		"test": "bun test",
 		"eval:readability": "bun eval/readability.ts"
 	},

@@ -1,6 +1,6 @@
 import type { ExtensionContext } from "@oh-my-pi/pi-coding-agent";
-import { type Advisor, type AdvisorRole, openAdvisor } from "./afk-advisor.ts";
-import { arbitrate } from "./afk-arbiter.ts";
+import type { Advisor, AdvisorRole } from "./afk-advisor.ts";
+import { type Arbiter, arbitrate } from "./afk-arbiter.ts";
 import { advisorIntent } from "./afk-intent.ts";
 import type { Position, Report } from "./afk-report.ts";
 import type { AskQuestion } from "./schema.ts";
@@ -12,6 +12,11 @@ const HEADER = "AFK proxy decision. The user did not answer. This is not user au
 type Advisors = { readonly steady: Advisor; readonly divergent: Advisor };
 type Round = { readonly steady: Report; readonly divergent: Report };
 type Pairing = { readonly question: AskQuestion; readonly steady: Position; readonly divergent: Position };
+
+export interface Discussion {
+	openAdvisor(ctx: ExtensionContext, role: AdvisorRole, questions: readonly AskQuestion[], signal: AbortSignal): Promise<Advisor>;
+	openArbiter(ctx: ExtensionContext, signal: AbortSignal): Promise<Arbiter>;
+}
 
 export class AfkHumanRequired extends Error {
 	readonly reasons: readonly string[];
@@ -92,6 +97,7 @@ async function closeAll(advisors: readonly Advisor[]): Promise<readonly unknown[
 
 async function openPair(
 	ctx: ExtensionContext,
+	discussion: Discussion,
 	questions: readonly AskQuestion[],
 	stop: AbortController,
 	signal: AbortSignal | undefined,
@@ -99,7 +105,7 @@ async function openPair(
 ): Promise<Advisors> {
 	const open = async (role: AdvisorRole): Promise<Advisor> => {
 		try {
-			return await openAdvisor(ctx, role, questions, linked);
+			return await discussion.openAdvisor(ctx, role, questions, linked);
 		} catch (error) {
 			stop.abort(error);
 			throw error;
@@ -181,6 +187,7 @@ function arbitrationText(arbitration: string): string {
 
 async function discuss(
 	ctx: ExtensionContext,
+	discussion: Discussion,
 	questions: readonly AskQuestion[],
 	intent: string,
 	advisors: Advisors,
@@ -207,7 +214,7 @@ async function discuss(
 		}));
 		if (pairings.every((pairing) => pairing.steady.choice === pairing.divergent.choice)) return consensusText(pairings, round);
 		if (round >= ROUNDS) {
-			const arbitration = await arbitrate(ctx, questions, steady, divergent, linked);
+			const arbitration = await arbitrate(() => discussion.openArbiter(ctx, linked), questions, steady, divergent, linked);
 			signal?.throwIfAborted();
 			return arbitrationText(arbitration);
 		}
@@ -215,16 +222,21 @@ async function discuss(
 	}
 }
 
-export async function proxyAsk(ctx: ExtensionContext, questions: readonly AskQuestion[], signal: AbortSignal | undefined): Promise<string> {
+export async function proxyAsk(
+	ctx: ExtensionContext,
+	discussion: Discussion,
+	questions: readonly AskQuestion[],
+	signal: AbortSignal | undefined,
+): Promise<string> {
 	signal?.throwIfAborted();
 	const intent = advisorIntent(ctx);
 	const stop = new AbortController();
 	const linked = signal === undefined ? stop.signal : AbortSignal.any([signal, stop.signal]);
-	const advisors = await openPair(ctx, questions, stop, signal, linked);
+	const advisors = await openPair(ctx, discussion, questions, stop, signal, linked);
 	const acquired = [advisors.steady, advisors.divergent];
 	let text: string;
 	try {
-		text = await discuss(ctx, questions, intent, advisors, stop, signal, linked);
+		text = await discuss(ctx, discussion, questions, intent, advisors, stop, signal, linked);
 	} catch (error) {
 		await closeAll(acquired);
 		throw error;

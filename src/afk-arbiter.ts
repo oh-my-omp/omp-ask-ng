@@ -44,8 +44,12 @@ type Ruling = z.infer<typeof rulingSchema>;
 type Reference = z.infer<typeof referenceSchema>;
 
 type Case = { readonly question: AskQuestion; readonly steady: Position; readonly divergent: Position };
-type Arbiter = { readonly model: Model; readonly label: string };
 type Checked = { readonly rulings: readonly Ruling[] } | { readonly problems: readonly string[] };
+
+export interface Arbiter {
+	readonly label: string;
+	rule(prompt: string, signal: AbortSignal): Promise<string>;
+}
 
 const SYSTEM_PROMPT = [
 	"You are the final arbiter between two read-only advisor reports. An agent needs decisions while its user is away, and the two advisors disagreed on at least one of them.",
@@ -65,7 +69,8 @@ function liveSession(ctx: ExtensionContext): AgentSession {
 	return session;
 }
 
-async function arbiterOf(ctx: ExtensionContext, session: AgentSession, signal: AbortSignal): Promise<Arbiter> {
+export async function sessionArbiter(ctx: ExtensionContext, signal: AbortSignal): Promise<Arbiter> {
+	const session = liveSession(ctx);
 	const bound = session.settings.getModelRole(ROLE) !== undefined;
 	const model = bound ? ctx.models.resolve(`@${ROLE}`) : ctx.models.current();
 	if (model === undefined) {
@@ -76,7 +81,10 @@ async function arbiterOf(ctx: ExtensionContext, session: AgentSession, signal: A
 	const name = `${model.provider}/${model.id}`;
 	const key = await ctx.modelRegistry.getApiKey(model, session.sessionId, { signal });
 	if (!key) throw new Error(`no credentials for arbitration model ${name}`);
-	return { model, label: bound ? `@${ROLE} (${name})` : `session model ${name}` };
+	return {
+		label: bound ? `@${ROLE} (${name})` : `session model ${name}`,
+		rule: (prompt, ruleSignal) => requestRuling(ctx, session, model, prompt, ruleSignal),
+	};
 }
 
 function casesOf(questions: readonly AskQuestion[], steady: readonly Position[], divergent: readonly Position[]): readonly Case[] {
@@ -215,20 +223,19 @@ function renderRuling(item: Case, ruling: Ruling): string {
 }
 
 export async function arbitrate(
-	ctx: ExtensionContext,
+	open: () => Promise<Arbiter>,
 	questions: readonly AskQuestion[],
 	steady: readonly Position[],
 	divergent: readonly Position[],
 	signal: AbortSignal,
 ): Promise<string> {
 	const cases = casesOf(questions, steady, divergent);
-	const session = liveSession(ctx);
-	const arbiter = await arbiterOf(ctx, session, signal);
+	const arbiter = await open();
 	const prompt = `Rule on these questions. The data is JSON.\n${JSON.stringify({ questions: cases.map(caseView) })}`;
 	let request = prompt;
 	let problems: readonly string[] = [];
 	for (let attempt = 0; attempt <= MAX_REPAIRS; attempt++) {
-		const reply = await requestRuling(ctx, session, arbiter.model, request, signal);
+		const reply = await arbiter.rule(request, signal);
 		const checked = check(cases, reply);
 		if (!("problems" in checked)) {
 			return [
