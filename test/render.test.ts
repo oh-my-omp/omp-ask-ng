@@ -3,7 +3,7 @@ import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
 import type { AskToolDetails } from "@oh-my-pi/pi-coding-agent";
 import { resolveChildren, setNativeRenderingForTest, type UiKind, type UiNode } from "@oh-my-pi/pi-tui";
 import { renderAskResult } from "../src/render.ts";
-import { answeredResult, rejectedResult } from "../src/result.ts";
+import { answeredResult, automaticError, automaticResult, rejectedResult } from "../src/result.ts";
 import type { AskParamsWire, AskQuestion } from "../src/schema.ts";
 
 const retry: AskQuestion = {
@@ -100,6 +100,29 @@ afterEach(() => {
 	setNativeRenderingForTest(false);
 });
 
+describe("renderAskResult for an unattended answer", () => {
+	it("labels the external solver and the read-only subagent apart from each other", () => {
+		for (const native of [false, true]) {
+			setNativeRenderingForTest(native);
+			const solver = renderAskResult(automaticResult("solver", "AFK solver answer from http://127.0.0.1:7070. Use JSON."), settled, args);
+			expect(texts(solver)).toEqual([
+				[{ t: "AFK · External solver", s: "accent" }],
+				[{ t: "AFK solver answer from http://127.0.0.1:7070. Use JSON." }],
+			]);
+			const subagent = renderAskResult(automaticResult("subagent", "AFK read-only subagent reply. Use CSV."), settled, args);
+			expect(texts(subagent)).toEqual([
+				[{ t: "AFK · Read-only subagent", s: "accent" }],
+				[{ t: "AFK read-only subagent reply. Use CSV." }],
+			]);
+		}
+	});
+
+	it("marks a failed solver call as an error and shows why", () => {
+		const failure = "The AFK solver http://127.0.0.1:7070 failed.\n\nReason: POST http://127.0.0.1:7070/v1/asks returned HTTP 503: busy.";
+		const card = renderAskResult(automaticError("solver", failure), settled, args);
+		expect(texts(card)).toEqual([[{ t: "AFK · External solver", s: "error" }], [{ t: failure }]]);
+	});
+});
 describe("renderAskResult in Tern", () => {
 	it("draws nothing, so the host ask presenter keeps its own head and answer rows", () => {
 		setNativeRenderingForTest(true);

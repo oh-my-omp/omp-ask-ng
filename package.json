@@ -26,11 +26,23 @@
 			"afk.askPolicy": {
 				"type": "enum",
 				"values": [
+					"subagent",
 					"defer",
 					"proxy"
 				],
-				"default": "defer",
-				"description": "During an /afk goal, postpone a question once or ask read-only advisors for a decision"
+				"default": "subagent",
+				"description": "During an /afk goal without afk.solverUrl, answer asks with a read-only subagent, postpone a question once, or ask read-only advisors for a decision"
+			},
+			"afk.solverUrl": {
+				"type": "string",
+				"default": "",
+				"description": "During an /afk goal, send every ask to the external HTTP solver at this http or https base URL; --afk-solver overrides it"
+			},
+			"afk.solverToken": {
+				"type": "string",
+				"default": "",
+				"secret": true,
+				"description": "Bearer token for the AFK solver, used when neither OMP_AFK_SOLVER_TOKEN nor OMP_AFK_SOLVER_TOKEN_FILE is set"
 			},
 			"readability.judge": {
 				"type": "boolean",

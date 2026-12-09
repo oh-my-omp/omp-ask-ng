@@ -10,10 +10,16 @@ const OTHER_PREFIX = `${OTHER_LABEL}: `;
 
 export type LabelMap = ReadonlyMap<string, ReadonlyMap<string, string>>;
 
-export type AskDetails = AskToolDetails | { readonly afk: "defer" | "proxy" };
+export type AfkSource = "defer" | "proxy" | "solver" | "subagent";
 
-export function automaticResult(afk: "defer" | "proxy", text: string): AgentToolResult<AskDetails> {
+export type AskDetails = AskToolDetails | { readonly afk: AfkSource };
+
+export function automaticResult(afk: AfkSource, text: string): AgentToolResult<AskDetails> {
 	return { content: [{ type: "text", text }], details: { afk } };
+}
+
+export function automaticError(afk: AfkSource, text: string): AgentToolResult<AskDetails> {
+	return { content: [{ type: "text", text }], details: { afk }, isError: true };
 }
 
 function shown(text: string): string {
