@@ -84,12 +84,20 @@ describe("the --afk-solver start check", () => {
 			"http://:hunter2@127.0.0.1:7/",
 			"http://user:hunter2@127.0.0.1:abc/",
 			"http://user:hunter2@[::1/",
+			"http://user:hunt/er2@127.0.0.1:7/",
 			"user:hunter2@127.0.0.1",
 		]) {
 			const outcome = await checkForcedSolver(raw, [], { cwd });
 			expect(outcome.kind).toBe("failed");
-			expect(outcome.kind === "failed" ? outcome.message : "").not.toContain("hunter2");
+			expect(outcome.kind === "failed" ? outcome.message : "").not.toMatch(/hunter2|hunt\/er2|er2@/);
 		}
+	});
+
+	it("refuses a URL that is not http or https naming only its scheme, also when it carries credentials", async () => {
+		const outcome = await checkForcedSolver("ftp://user:hunter2@solver.example/path?token=abc#frag", [], { cwd });
+		expect(outcome.kind === "failed" ? outcome.message : outcome).toBe(
+			"omp-ask-ng: --afk-solver <a ftp: URL> failed its start check, so omp will not start and no ask falls back to a user form or a subagent. Reason: the AFK solver URL uses the ftp: scheme; it must be http: or https:",
+		);
 	});
 
 	it("is ready after GET /v1/health answers ok with protocol 1, sending the token from OMP_AFK_SOLVER_TOKEN_FILE", async () => {

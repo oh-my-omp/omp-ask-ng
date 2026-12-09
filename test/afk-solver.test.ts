@@ -220,6 +220,17 @@ describe("parseSolverUrl and solverLabel", () => {
 		}
 	});
 
+	it("names only the scheme of a URL that is not http or https, also when it carries credentials", () => {
+		for (const raw of ["ftp://user:hunter2@solver.example/path?token=abc#frag", "redis://solver.example:6379/0?db=secret"]) {
+			const parsed = parseSolverUrl(raw);
+			expect(parsed.ok).toBe(false);
+			if (!parsed.ok) {
+				expect(parsed.error).toMatch(/^the AFK solver URL uses the (ftp|redis): scheme; it must be http: or https:$/);
+			}
+			expect(shownSolverUrl(raw)).toMatch(/^<a (ftp|redis): URL>$/);
+		}
+	});
+
 	it("labels an endpoint by origin and prefix without query or hash", () => {
 		const parsed = parseSolverUrl("https://solver.example:8443/broker/?probe=1#frag");
 		if (!parsed.ok) throw new Error(parsed.error);
@@ -227,11 +238,7 @@ describe("parseSolverUrl and solverLabel", () => {
 	});
 
 	it("refuses a URL that carries a user name or password, without repeating the password", () => {
-		for (const raw of [
-			"https://user:hunter2@solver.example/broker/",
-			"ftp://user:hunter2@solver.example",
-			"http://only-user@solver.example",
-		]) {
+		for (const raw of ["https://user:hunter2@solver.example/broker/", "http://only-user@solver.example"]) {
 			const parsed = parseSolverUrl(raw);
 			expect(parsed.ok).toBe(false);
 			if (!parsed.ok) {
@@ -640,6 +647,23 @@ describe("solveAsk accepted asks", () => {
 			expect(elsewhere).toEqual([null]);
 		} finally {
 			await other.stop(true);
+		}
+	});
+
+	it("fails as rejected credentials without polling when the solver's own events stream answers 401 or 403", async () => {
+		for (const status of [401, 403]) {
+			received = [];
+			handler = (request) => {
+				if (request.method === "POST") return json({ id: "remote-5" }, 202);
+				if (new URL(request.url).pathname === "/v1/asks/remote-5/events") return new Response("no", { status });
+				return json({ status: "answered", answer: "a poll that must not happen" });
+			};
+			const solved = await solveAsk(endpoint("secret"), baseAsk(), { pollIntervalMs: 10 });
+			expect(solved.kind === "failed" ? solved.error : solved).toContain(`returned HTTP ${status}: the solver rejected the credentials`);
+			expect(received.map((entry) => [entry.method, entry.pathname])).toEqual([
+				["POST", "/v1/asks"],
+				["GET", "/v1/asks/remote-5/events"],
+			]);
 		}
 	});
 

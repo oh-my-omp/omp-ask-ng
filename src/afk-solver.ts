@@ -23,14 +23,14 @@ export function parseSolverUrl(raw: string): ParsedSolverUrl {
 	} catch {
 		return { ok: false, error: "the AFK solver URL is not a valid URL; expected an http or https base URL such as http://127.0.0.1:8080" };
 	}
+	if (base.protocol !== "http:" && base.protocol !== "https:") {
+		return { ok: false, error: `the AFK solver URL uses the ${base.protocol} scheme; it must be http: or https:` };
+	}
 	if (base.username !== "" || base.password !== "") {
 		return {
 			ok: false,
 			error: `${JSON.stringify(withoutCredentials(base))} carries a user name or password; the AFK solver URL takes no credentials, ${TOKEN_HINT}`,
 		};
-	}
-	if (base.protocol !== "http:" && base.protocol !== "https:") {
-		return { ok: false, error: `the AFK solver URL uses the ${base.protocol} scheme; it must be http: or https:` };
 	}
 	return { ok: true, base };
 }

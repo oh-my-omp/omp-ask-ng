@@ -69,13 +69,17 @@ describe("which backend answers an ask", () => {
 		expect(refused.kind === "refused" ? refused.message : "").toStartWith("afk.solverUrl: ");
 	});
 
-	it("routes an /afk ask to a refusal without the password when afk.solverUrl carries credentials", async () => {
-		for (const url of ["http://user:hunter2@127.0.0.1:8/configured", "http://user:hunter2@127.0.0.1:abc/"]) {
+	it("routes an /afk ask to a refusal that repeats neither the password nor a non-http URL when afk.solverUrl carries credentials", async () => {
+		for (const url of [
+			"http://user:hunter2@127.0.0.1:8/configured",
+			"http://user:hunter2@127.0.0.1:abc/",
+			"ftp://user:hunter2@solver.example/path?token=abc#frag",
+		]) {
 			await override({ "afk.solverUrl": url });
 			const route = await routeOf(off, "goal-1:entry", { cwd });
 			expect(route.kind).toBe("refused");
 			expect(route.kind === "refused" ? route.message : "").toStartWith("afk.solverUrl: ");
-			expect(route.kind === "refused" ? route.message : "").not.toContain("hunter2");
+			expect(route.kind === "refused" ? route.message : "").not.toMatch(/hunter2|solver\.example|\/path|token=abc/);
 		}
 	});
 
