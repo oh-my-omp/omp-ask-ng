@@ -55,7 +55,7 @@ interface Scope {
 
 const NATIVE_TOOLS = ["read", "grep", "glob"] as const;
 const ALLOWED_TOOLS: readonly string[] = [...NATIVE_TOOLS, "yield"];
-const EXTENSION_SOURCE = "<inline-afk-advisor>";
+const EXTENSION_SOURCE = "<inline-afk-read-only-agent>";
 
 function bundledRole(role: ReadOnlyRole<unknown>): AgentDefinition {
 	return {
@@ -106,7 +106,7 @@ async function decide<T>(gate: Gate<T>, scope: Scope, role: ReadOnlyRole<T>, too
 			return problem === undefined ? undefined : block(problem);
 		}
 		default:
-			return block(`Tool ${toolName} is not available to this advisor. Only read, grep, glob and yield are.`);
+			return block(`Tool ${toolName} is not available to this read-only agent. Only read, grep, glob and yield are.`);
 	}
 }
 
@@ -126,7 +126,7 @@ function hostSession(ctx: ExtensionContext): AgentSession {
 		const session = ref.session;
 		if (session != null && isLocalAgentSession(session) && session.sessionManager === ctx.sessionManager) return session;
 	}
-	throw new Error("The main session is not available to host advisors.");
+	throw new Error("The main session is not available to host read-only agents.");
 }
 
 async function roleDefinition(host: AgentSession, cwd: string, role: ReadOnlyRole<unknown>): Promise<AgentDefinition> {
@@ -181,7 +181,7 @@ export async function openReadOnlyAgent<T>(ctx: ExtensionContext, role: ReadOnly
 		settings: host.settings,
 		activeModelPattern: activeModel,
 	});
-	const artifactsDir = await mkdtemp(path.join(tmpdir(), "omp-afk-advisor-"));
+	const artifactsDir = await mkdtemp(path.join(tmpdir(), "omp-afk-read-only-"));
 	const cleanup = (): Promise<void> => rm(artifactsDir, { recursive: true, force: true });
 	try {
 		const id = `${role.idPrefix}-${Snowflake.next()}`;

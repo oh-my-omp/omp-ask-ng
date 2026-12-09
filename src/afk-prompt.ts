@@ -1,4 +1,5 @@
 import { readFile, stat } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import { parseImageMetadata } from "@oh-my-pi/pi-utils";
 import type { ResolvedEvidence } from "./brief.ts";
 import { resolveEvidence } from "./brief.ts";
@@ -34,7 +35,8 @@ function backtickRun(text: string): number {
 
 function inlineCode(text: string): string {
 	const ticks = "`".repeat(backtickRun(text) + 1);
-	return `${ticks}${text}${ticks}`;
+	const pad = text.startsWith("`") || text.endsWith("`") || (text.startsWith(" ") && text.endsWith(" ") && text.trim() !== "") ? " " : "";
+	return `${ticks}${pad}${text}${pad}${ticks}`;
 }
 
 function fence(content: string, lang?: string): string {
@@ -65,7 +67,7 @@ async function imageMarkdown(label: string, display: string, absolute: string): 
 		return `${inlineCode(display)} could not be read: ${fileErrorText(error)}`;
 	}
 	if (size > MAX_INLINE_IMAGE_BYTES) {
-		return `${inlineCode(display)} is ${size} bytes, over the 256 KiB inline limit, so it is not inlined.`;
+		return `${inlineCode(display)} is ${size} bytes, over the 256 KiB inline limit, so the picture is not included in this message.`;
 	}
 	let bytes: Buffer;
 	try {
@@ -75,7 +77,7 @@ async function imageMarkdown(label: string, display: string, absolute: string): 
 	}
 	const mime = imageMime(bytes);
 	if (mime === undefined) {
-		return `${inlineCode(display)} has an image format this prompt cannot identify, so it is not inlined.`;
+		return `${inlineCode(display)} has an image format this prompt cannot identify, so the picture is not included in this message.`;
 	}
 	return `![${label}](data:${mime};base64,${bytes.toString("base64")})`;
 }
@@ -127,7 +129,11 @@ async function demoMarkdown(demo: ResolvedDemo, title: string): Promise<string> 
 		case "image":
 			return [`**${title}**`, ...captionLine(demo.caption), await imageMarkdown(title, demo.path, demo.path)].join("\n\n");
 		case "link":
-			return [`**${title}**`, ...captionLine(demo.caption), `The file is not inlined; it is available at ${demo.url}`].join("\n\n");
+			return [
+				`**${title}**`,
+				...captionLine(demo.caption),
+				`${inlineCode(fileURLToPath(demo.url))} is not a picture, so its content is not included in this message.`,
+			].join("\n\n");
 		case "unreadable":
 			return [`**${title}**`, ...captionLine(demo.caption), `${inlineCode(demo.path)} could not be read: ${demo.error}`].join("\n\n");
 	}

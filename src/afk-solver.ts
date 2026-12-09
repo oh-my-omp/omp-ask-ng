@@ -268,10 +268,7 @@ function applyEvent(event: SseEvent, onStatus: ((message: string) => void) | und
 	switch (event.event) {
 		case "status": {
 			const message = textOf(record(parsePayload(event.data))?.message);
-			if (message === undefined) {
-				return { kind: "terminal", solved: { kind: "failed", error: "The AFK solver sent a status event without a string message." } };
-			}
-			onStatus?.(message);
+			if (message !== undefined) onStatus?.(message);
 			return undefined;
 		}
 		case "answer": {
@@ -481,7 +478,8 @@ async function respondAccepted(
 		return { kind: "failed", error: `POST ${url.href} returned HTTP 202 with a non-string eventsUrl.` };
 	}
 	markRemote(id);
-	const resolved = rawEvents === undefined || rawEvents.trim() === "" ? undefined : resolveAgainst(endpoint.base, rawEvents);
+	const resolved =
+		rawEvents === undefined || rawEvents.trim() === "" ? undefined : resolveAgainst(new URL(`${solverLabel(endpoint.base)}/`), rawEvents);
 	const eventsUrl = resolved ?? endpointUrl(endpoint.base, `/v1/asks/${encodeURIComponent(id)}/events`);
 	return await followEvents(endpoint, id, eventsUrl, options, options.signal);
 }
@@ -571,7 +569,9 @@ export async function solveAsk(endpoint: SolverEndpoint, ask: SolverAsk, options
 			remoteId = id;
 		});
 	} catch (error) {
-		if (!options.signal?.aborted) throw error;
+		if (!options.signal?.aborted) {
+			return { kind: "failed", error: `The exchange with the AFK solver ${solverLabel(endpoint.base)} broke off: ${networkText(error)}.` };
+		}
 		await cancelRemote(endpoint, remoteId);
 		throw options.signal.reason;
 	}

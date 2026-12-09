@@ -30,7 +30,7 @@ const answerSchema = z
 	.strict()
 	.describe("The single terminal yield carrying the complete answer.");
 
-async function acceptAnswer(data: unknown): Promise<Accepted<string>> {
+async function acceptAnswer(data: unknown, investigated: boolean): Promise<Accepted<string>> {
 	const parsed = answerSchema.safeParse(data);
 	if (!parsed.success) {
 		const details = parsed.error.issues.map((issue) => `${issue.path.map(String).join(".") || "answer"}: ${issue.message}`).join("; ");
@@ -38,6 +38,7 @@ async function acceptAnswer(data: unknown): Promise<Accepted<string>> {
 	}
 	const answer = parsed.data.answer.trim();
 	if (answer === "") return { ok: false, problem: "The answer is blank; yield one non-empty answer string." };
+	if (!investigated) return { ok: false, problem: "Investigate the project with read, grep or glob before answering." };
 	return { ok: true, value: answer };
 }
 

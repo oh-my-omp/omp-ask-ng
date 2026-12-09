@@ -279,7 +279,8 @@ function reportText(objective: string, reason: EndReason, decisions: readonly De
 			...deferred.map(questionLine),
 		);
 	}
-	for (const kind of ["proxy", "solver", "subagent"] as const) {
+	for (const kind of DECISION_KINDS) {
+		if (kind === "defer") continue;
 		const answered = decisions.filter((decision) => decision.kind === kind);
 		if (answered.length === 0) continue;
 		lines.push(answeredHeading(kind));

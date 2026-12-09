@@ -42,32 +42,51 @@ async function refuseStartup(ctx: ExtensionContext, message: string): Promise<vo
 	}
 }
 
+let processSolver: ForcedSolver | undefined;
+
+function flagWithoutValue(argv: readonly string[]): boolean {
+	const end = argv.indexOf("--");
+	return (end < 0 ? argv : argv.slice(0, end)).includes(`--${SOLVER_FLAG}`);
+}
+
+function refusal(subject: string, reason: string): string {
+	return `omp-ask-ng: ${subject} failed its start check, so omp will not start and no ask falls back to a user form or a subagent. Reason: ${reason}`;
+}
+
 export function installForcedSolver(pi: ExtensionAPI): ForcedSolverState {
-	let state: ForcedSolver | undefined;
 	pi.registerFlag(SOLVER_FLAG, {
 		type: "string",
 		description:
 			"Route every ask of this omp process to the external AFK solver at this http(s) URL; omp refuses to start when its GET /v1/health check fails",
 	});
 	pi.on("session_start", async (_event, ctx) => {
-		if (state !== undefined || ctx.agent.kind !== "main") return;
+		if (processSolver !== undefined || ctx.agent.kind !== "main") return;
 		const flag = pi.getFlag(SOLVER_FLAG);
 		if (typeof flag !== "string") {
-			state = { kind: "off" };
+			if (!flagWithoutValue(process.argv)) {
+				processSolver = { kind: "off" };
+				return;
+			}
+			const message = refusal(
+				`--${SOLVER_FLAG} without a URL`,
+				`the flag has no value; pass --${SOLVER_FLAG} <url> or --${SOLVER_FLAG}=<url>.`,
+			);
+			processSolver = { kind: "failed", message };
+			await refuseStartup(ctx, message);
 			return;
 		}
 		const started = await startForcedSolver(flag, ctx);
 		if (started.ok) {
-			state = { kind: "ready", endpoint: started.endpoint };
+			processSolver = { kind: "ready", endpoint: started.endpoint };
 			return;
 		}
-		const message = `omp-ask-ng: --${SOLVER_FLAG} ${flag} failed its start check, so omp will not start and no ask falls back to a user form or a subagent. Reason: ${started.error}`;
-		state = { kind: "failed", message };
+		const message = refusal(`--${SOLVER_FLAG} ${flag}`, started.error);
+		processSolver = { kind: "failed", message };
 		await refuseStartup(ctx, message);
 	});
 	return {
 		current() {
-			if (state !== undefined) return state;
+			if (processSolver !== undefined) return processSolver;
 			return typeof pi.getFlag(SOLVER_FLAG) === "string"
 				? { kind: "failed", message: `omp-ask-ng: the --${SOLVER_FLAG} health check has not run in this session.` }
 				: { kind: "off" };

@@ -23,7 +23,12 @@ export async function routeOf(forced: ForcedSolver, goal: string | undefined, sc
 			break;
 	}
 	if (goal === undefined) return { kind: "human" };
-	const url = await readSolverUrl(scope);
+	let url: string | undefined;
+	try {
+		url = await readSolverUrl(scope);
+	} catch (error) {
+		return { kind: "refused", message: errorText(error) };
+	}
 	if (url !== undefined) {
 		const parsed = parseSolverUrl(url);
 		if (!parsed.ok) return { kind: "refused", message: `afk.solverUrl: ${parsed.error}` };

@@ -1,5 +1,6 @@
 import type { ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { checkReport, type Position, type Report, reportSchema } from "./afk-report.ts";
+import { errorText } from "./errors.ts";
 import { openReadOnlyAgent, type ReadOnlyRole } from "./read-only-agent.ts";
 import type { AskQuestion } from "./schema.ts";
 
@@ -42,7 +43,7 @@ function advisorRole(ctx: ExtensionContext, role: AdvisorRole, questions: readon
 				}
 				return { ok: true, value: report };
 			} catch (error) {
-				return { ok: false, problem: `Report rejected. ${error instanceof Error ? error.message : String(error)}` };
+				return { ok: false, problem: `Report rejected. ${errorText(error)}` };
 			}
 		},
 	};
