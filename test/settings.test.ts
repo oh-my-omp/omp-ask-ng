@@ -107,7 +107,9 @@ describe("native plugin settings", () => {
 		await override({ "afk.solverToken": "setting-token" });
 		delete process.env[SOLVER_TOKEN_ENV];
 		process.env[SOLVER_TOKEN_FILE_ENV] = join(cwd, "missing.token");
-		await expect(readSolverToken({ cwd })).rejects.toThrow(`${SOLVER_TOKEN_FILE_ENV} ${JSON.stringify(join(cwd, "missing.token"))} cannot be read`);
+		await expect(readSolverToken({ cwd })).rejects.toThrow(
+			`${SOLVER_TOKEN_FILE_ENV} ${JSON.stringify(join(cwd, "missing.token"))} cannot be read`,
+		);
 		const empty = join(cwd, "empty.token");
 		await Bun.write(empty, " \n");
 		process.env[SOLVER_TOKEN_FILE_ENV] = empty;

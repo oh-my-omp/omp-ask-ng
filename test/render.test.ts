@@ -100,6 +100,28 @@ afterEach(() => {
 	setNativeRenderingForTest(false);
 });
 
+describe("renderAskResult for an unattended answer", () => {
+	it("labels the external solver and the read-only subagent apart from each other and from the user's answers", () => {
+		for (const native of [false, true]) {
+			setNativeRenderingForTest(native);
+			const solver = renderAskResult(automaticResult("solver", "AFK solver answer from http://127.0.0.1:7070. Use JSON."), settled, args);
+			expect(texts(solver)).toEqual([
+				[{ t: "AFK · External solver", s: "accent" }],
+				[{ t: "AFK solver answer from http://127.0.0.1:7070. Use JSON." }],
+			]);
+			const subagent = renderAskResult(automaticResult("subagent", "AFK read-only subagent reply. Use CSV."), settled, args);
+			expect(texts(subagent)[0]).toEqual([{ t: "AFK · Read-only subagent", s: "accent" }]);
+		}
+	});
+
+	it("marks a failed solver call as an error and shows why", () => {
+		const card = renderAskResult(automaticError("solver", "The AFK solver http://127.0.0.1:7070 failed: HTTP 503."), settled, args);
+		expect(texts(card)).toEqual([
+			[{ t: "AFK · External solver", s: "error" }],
+			[{ t: "The AFK solver http://127.0.0.1:7070 failed: HTTP 503." }],
+		]);
+	});
+});
 describe("renderAskResult in Tern", () => {
 	it("draws nothing, so the host ask presenter keeps its own head and answer rows", () => {
 		setNativeRenderingForTest(true);
