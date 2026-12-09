@@ -76,6 +76,10 @@ function screen(
 
 const NOT_ANSWERED = "No answer or permission was given. Record this as a blocker and continue with other reachable work.";
 
+function notAnswered(headline: string, reason: string | undefined): string {
+	return reason === undefined ? `${headline} ${NOT_ANSWERED}` : `${headline} ${NOT_ANSWERED}\n\nReason: ${reason}`;
+}
+
 type SolverRoute = Extract<Route, { kind: "solver" }>;
 
 function automaticText(header: string, answer: string): string {
@@ -104,12 +108,9 @@ async function solverAsk(
 			if (route.goal !== undefined && afk.active(ctx) === route.goal) afk.record(ctx, route.goal, questions, "solver", solved.answer);
 			return automaticResult("solver", automaticText(`AFK solver answer from ${label}.`, solved.answer));
 		case "cancelled":
-			return automaticError(
-				"solver",
-				`The AFK solver ${label} cancelled this ask${solved.reason === undefined ? "" : `: ${solved.reason}`}. ${NOT_ANSWERED}`,
-			);
+			return automaticError("solver", notAnswered(`The AFK solver ${label} cancelled this ask.`, solved.reason));
 		case "failed":
-			return automaticError("solver", `The AFK solver ${label} failed: ${solved.error} ${NOT_ANSWERED}`);
+			return automaticError("solver", notAnswered(`The AFK solver ${label} failed.`, solved.error));
 	}
 }
 
@@ -127,7 +128,7 @@ async function subagentAsk(
 	} catch (error) {
 		signal?.throwIfAborted();
 		if (error instanceof ToolAbortError) throw error;
-		return automaticError("subagent", `The read-only AFK subagent failed: ${errorText(error)} ${NOT_ANSWERED}`);
+		return automaticError("subagent", notAnswered("The read-only AFK subagent failed.", errorText(error)));
 	}
 	if (afk.active(ctx) !== goal) throw new ToolAbortError("AFK goal ended while the subagent was answering");
 	afk.record(ctx, goal, questions, "subagent", answer);
@@ -186,7 +187,7 @@ async function routeAsk(
 	signal?.throwIfAborted();
 	switch (route.kind) {
 		case "refused":
-			return automaticError("solver", `${route.message} ${NOT_ANSWERED}`);
+			return automaticError("solver", notAnswered("This ask was not sent to an AFK solver.", route.message));
 		case "solver":
 			return solverAsk(afk, ctx, route, askId, questions, signal, onUpdate);
 		case "subagent":

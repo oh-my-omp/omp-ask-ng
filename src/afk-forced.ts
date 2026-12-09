@@ -61,7 +61,7 @@ export function installForcedSolver(pi: ExtensionAPI): ForcedSolverState {
 			state = { kind: "ready", endpoint: started.endpoint };
 			return;
 		}
-		const message = `omp-ask-ng: --${SOLVER_FLAG} ${flag}: ${started.error}. omp will not start; no ask falls back to a user form or a subagent.`;
+		const message = `omp-ask-ng: --${SOLVER_FLAG} ${flag} failed its start check, so omp will not start and no ask falls back to a user form or a subagent. Reason: ${started.error}`;
 		state = { kind: "failed", message };
 		await refuseStartup(ctx, message);
 	});

@@ -97,7 +97,7 @@ function networkText(error: unknown): string {
 		parts.push(errorText(error));
 	}
 	const text = parts.filter((part) => part !== "").join(": ");
-	return text.replace(/\.$/, "");
+	return text.replace(/[.?!]+$/, "");
 }
 
 function parseJson(text: string): { readonly ok: true; readonly value: unknown } | { readonly ok: false; readonly error: string } {

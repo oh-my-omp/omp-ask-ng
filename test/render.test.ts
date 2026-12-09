@@ -115,11 +115,9 @@ describe("renderAskResult for an unattended answer", () => {
 	});
 
 	it("marks a failed solver call as an error and shows why", () => {
-		const card = renderAskResult(automaticError("solver", "The AFK solver http://127.0.0.1:7070 failed: HTTP 503."), settled, args);
-		expect(texts(card)).toEqual([
-			[{ t: "AFK · External solver", s: "error" }],
-			[{ t: "The AFK solver http://127.0.0.1:7070 failed: HTTP 503." }],
-		]);
+		const failure = "The AFK solver http://127.0.0.1:7070 failed.\n\nReason: POST http://127.0.0.1:7070/v1/asks returned HTTP 503: busy.";
+		const card = renderAskResult(automaticError("solver", failure), settled, args);
+		expect(texts(card)).toEqual([[{ t: "AFK · External solver", s: "error" }], [{ t: failure }]]);
 	});
 });
 describe("renderAskResult in Tern", () => {
