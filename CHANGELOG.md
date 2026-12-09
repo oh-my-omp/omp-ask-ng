@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-10
+
 ### Added
 
 - Launch omp with `--afk-solver <url>` to send every ask of that process to an external HTTP solver, print mode and task subagents included. omp checks `GET /v1/health` before the first turn, and again after `/restart`, and exits with status 1 when the URL is missing, invalid or carries a user name or password, the token cannot be read (an unreadable or empty token file, or an `afk.solverToken` that is not a string), the solver is unreachable or answers with a non-2xx status, or its reply is not `{ "ok": true, "protocolVersion": 1 }`. The check's outcome, never the token, is visible to programs the agent runs in `OMP_ASK_NG_AFK_SOLVER`.
