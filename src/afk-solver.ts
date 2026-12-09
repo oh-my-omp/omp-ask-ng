@@ -17,15 +17,11 @@ export interface SolverEndpoint {
 export type ParsedSolverUrl = { readonly ok: true; readonly base: URL } | { readonly ok: false; readonly error: string };
 
 export function parseSolverUrl(raw: string): ParsedSolverUrl {
-	const text = raw.trim();
 	let base: URL;
 	try {
-		base = new URL(text);
+		base = new URL(raw.trim());
 	} catch {
-		return {
-			ok: false,
-			error: `${JSON.stringify(text)} is not a valid URL; expected an http or https base URL such as http://127.0.0.1:8080`,
-		};
+		return { ok: false, error: "the AFK solver URL is not a valid URL; expected an http or https base URL such as http://127.0.0.1:8080" };
 	}
 	if (base.username !== "" || base.password !== "") {
 		return {
@@ -34,10 +30,7 @@ export function parseSolverUrl(raw: string): ParsedSolverUrl {
 		};
 	}
 	if (base.protocol !== "http:" && base.protocol !== "https:") {
-		return {
-			ok: false,
-			error: `${JSON.stringify(text)} uses the ${base.protocol} scheme; the AFK solver URL must be http: or https:`,
-		};
+		return { ok: false, error: `the AFK solver URL uses the ${base.protocol} scheme; it must be http: or https:` };
 	}
 	return { ok: true, base };
 }
@@ -50,12 +43,13 @@ function withoutCredentials(url: URL): string {
 }
 
 export function shownSolverUrl(raw: string): string {
-	const text = raw.trim();
+	let url: URL;
 	try {
-		return withoutCredentials(new URL(text));
+		url = new URL(raw.trim());
 	} catch {
-		return text;
+		return "<not a valid URL>";
 	}
+	return url.protocol === "http:" || url.protocol === "https:" ? withoutCredentials(url) : `<a ${url.protocol} URL>`;
 }
 
 function pathPrefix(base: URL): string {
@@ -463,6 +457,7 @@ async function followEvents(
 	}
 	if (response.status === 401 || response.status === 403) {
 		await discard(response);
+		if (eventsUrl.origin !== endpoint.base.origin) return await pollAsk(endpoint, id, options, signal);
 		return { kind: "failed", error: authError("GET", eventsUrl, response.status) };
 	}
 	if (response.ok && mediaType(response) === "text/event-stream" && response.body !== null) {

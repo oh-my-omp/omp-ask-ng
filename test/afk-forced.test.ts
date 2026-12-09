@@ -78,6 +78,20 @@ describe("the --afk-solver start check", () => {
 		}
 	});
 
+	it("refuses a URL with a user name or password without repeating the password in the refusal", async () => {
+		for (const raw of [
+			"http://user:hunter2@127.0.0.1:7/",
+			"http://:hunter2@127.0.0.1:7/",
+			"http://user:hunter2@127.0.0.1:abc/",
+			"http://user:hunter2@[::1/",
+			"user:hunter2@127.0.0.1",
+		]) {
+			const outcome = await checkForcedSolver(raw, [], { cwd });
+			expect(outcome.kind).toBe("failed");
+			expect(outcome.kind === "failed" ? outcome.message : "").not.toContain("hunter2");
+		}
+	});
+
 	it("is ready after GET /v1/health answers ok with protocol 1, sending the token from OMP_AFK_SOLVER_TOKEN_FILE", async () => {
 		await override({ "afk.solverToken": "setting-token" });
 		const file = join(cwd, "start.token");

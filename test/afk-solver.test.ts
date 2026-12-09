@@ -1,5 +1,13 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test";
-import { parseSolverUrl, probeSolver, type SolverAsk, type SolverEndpoint, solveAsk, solverLabel } from "../src/afk-solver.ts";
+import {
+	parseSolverUrl,
+	probeSolver,
+	type SolverAsk,
+	type SolverEndpoint,
+	shownSolverUrl,
+	solveAsk,
+	solverLabel,
+} from "../src/afk-solver.ts";
 
 type Handled = (request: Request) => Response | Promise<Response>;
 
@@ -136,6 +144,37 @@ function socketSolver(replies: readonly string[]): {
 	return { listener, requests };
 }
 
+function stallingSolver(replies: readonly (string | { readonly stall: string })[]): {
+	readonly listener: Bun.TCPSocketListener<{ replied: boolean }>;
+	readonly requests: string[];
+	readonly stalled: Promise<void>;
+} {
+	const requests: string[] = [];
+	const { promise: stalled, resolve } = Promise.withResolvers<void>();
+	const listener = Bun.listen<{ replied: boolean }>({
+		hostname: "127.0.0.1",
+		port: 0,
+		socket: {
+			open(socket) {
+				socket.data = { replied: false };
+			},
+			data(socket, chunk) {
+				if (socket.data.replied) return;
+				socket.data.replied = true;
+				requests.push(chunk.toString().split("\r\n", 1)[0] ?? "");
+				const reply = replies[requests.length - 1] ?? rawReply("500 Internal Server Error", "text/plain", "no reply scripted");
+				if (typeof reply === "string") {
+					socket.end(reply);
+					return;
+				}
+				socket.write(reply.stall);
+				resolve();
+			},
+		},
+	});
+	return { listener, requests, stalled };
+}
+
 async function deadPort(): Promise<number> {
 	const dead = Bun.serve({ port: 0, fetch: () => new Response("") });
 	const port = dead.port;
@@ -163,7 +202,22 @@ describe("parseSolverUrl and solverLabel", () => {
 		if (!ftp.ok) expect(ftp.error).toContain("ftp:");
 		const malformed = parseSolverUrl("not a url");
 		expect(malformed.ok).toBe(false);
-		if (!malformed.ok) expect(malformed.error).toContain(JSON.stringify("not a url"));
+		if (!malformed.ok) expect(malformed.error).toContain("not a valid URL");
+	});
+
+	it("never repeats a password from a URL that does not parse, is not http or carries only a password", () => {
+		for (const raw of [
+			"http://user:hunter2@solver.example:abc/",
+			"http://user:hunter2@[::1/",
+			"http://user:hunt/er2@solver.example/",
+			"user:hunter2@solver.example",
+			"http://:hunter2@solver.example/",
+		]) {
+			const parsed = parseSolverUrl(raw);
+			expect(parsed.ok).toBe(false);
+			if (!parsed.ok) expect(parsed.error).not.toMatch(/hunter2|hunt\/er2|er2@/);
+			expect(shownSolverUrl(raw)).not.toMatch(/hunter2|hunt\/er2|er2@/);
+		}
 	});
 
 	it("labels an endpoint by origin and prefix without query or hash", () => {
@@ -563,6 +617,32 @@ describe("solveAsk accepted asks", () => {
 		}
 	});
 
+	it("polls the solver's own origin when an eventsUrl elsewhere refuses the request it sent without a token", async () => {
+		const elsewhere: (string | null)[] = [];
+		const other = Bun.serve({
+			port: 0,
+			fetch: (request) => {
+				elsewhere.push(request.headers.get("authorization"));
+				return new Response("who are you", { status: 401 });
+			},
+		});
+		try {
+			handler = (request) => {
+				if (request.method === "POST") return json({ id: "remote-4", eventsUrl: `http://127.0.0.1:${other.port}/events/remote-4` }, 202);
+				return json({ status: "answered", answer: "polled after the foreign stream refused" });
+			};
+			const solved = await solveAsk(endpoint("secret"), baseAsk(), { pollIntervalMs: 10 });
+			expect(solved).toEqual({ kind: "answered", answer: "polled after the foreign stream refused" });
+			expect(received.map((entry) => [entry.method, entry.pathname, entry.authorization])).toEqual([
+				["POST", "/v1/asks", "Bearer secret"],
+				["GET", "/v1/asks/remote-4", "Bearer secret"],
+			]);
+			expect(elsewhere).toEqual([null]);
+		} finally {
+			await other.stop(true);
+		}
+	});
+
 	it("resolves a relative eventsUrl under the base path even when the base has no trailing slash", async () => {
 		handler = (request) => {
 			const path = new URL(request.url).pathname;
@@ -680,6 +760,50 @@ describe("solveAsk abort", () => {
 		await expect(solving).rejects.toBe(reason);
 		const deletes = received.filter((entry) => entry.method === "DELETE");
 		expect(deletes.map((entry) => entry.pathname)).toEqual(["/v1/asks/ask-1"]);
+	});
+
+	it("deletes the ask id and rejects with the reason when aborted while a 4xx poll body is still arriving", async () => {
+		const solver = stallingSolver([
+			rawReply("200 OK", "text/event-stream", 'event: status\ndata: {"message":"started"}\n\n'),
+			{ stall: "HTTP/1.1 404 Not Found\r\ncontent-type: text/plain\r\ncontent-length: 100\r\n\r\nno su" },
+			rawReply("204 No Content", "text/plain", ""),
+		]);
+		const reason = new Error("stop reading the 404");
+		const controller = new AbortController();
+		try {
+			const solving = solveAsk({ base: new URL(`http://127.0.0.1:${solver.listener.port}/`), token: undefined }, baseAsk(), {
+				signal: controller.signal,
+				pollIntervalMs: 10,
+			});
+			await solver.stalled;
+			await Bun.sleep(100);
+			controller.abort(reason);
+			await expect(solving).rejects.toBe(reason);
+			expect(solver.requests).toEqual(["POST /v1/asks HTTP/1.1", "GET /v1/asks/ask-1 HTTP/1.1", "DELETE /v1/asks/ask-1 HTTP/1.1"]);
+		} finally {
+			solver.listener.stop(true);
+		}
+	});
+
+	it("deletes the ask id and rejects with the reason when aborted while a 4xx reply to the ask is still arriving", async () => {
+		const solver = stallingSolver([
+			{ stall: "HTTP/1.1 413 Payload Too Large\r\ncontent-type: text/plain\r\ncontent-length: 100\r\n\r\nprompt t" },
+			rawReply("204 No Content", "text/plain", ""),
+		]);
+		const reason = new Error("stop reading the 413");
+		const controller = new AbortController();
+		try {
+			const solving = solveAsk({ base: new URL(`http://127.0.0.1:${solver.listener.port}/`), token: undefined }, baseAsk(), {
+				signal: controller.signal,
+			});
+			await solver.stalled;
+			await Bun.sleep(100);
+			controller.abort(reason);
+			await expect(solving).rejects.toBe(reason);
+			expect(solver.requests).toEqual(["POST /v1/asks HTTP/1.1", "DELETE /v1/asks/ask-1 HTTP/1.1"]);
+		} finally {
+			solver.listener.stop(true);
+		}
 	});
 
 	it("deletes the id returned by 202 when aborted while polling", async () => {
