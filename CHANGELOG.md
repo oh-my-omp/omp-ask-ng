@@ -4,8 +4,8 @@
 
 ### Added
 
-- Launch omp with `--afk-solver <url>` to send every ask of that process to an external HTTP solver, print mode and task subagents included. omp checks `GET /v1/health` before the first turn and exits with status 1 when the URL is missing or invalid, or the solver is unreachable or speaks another protocol.
-- Set `afk.solverUrl` to send the asks of an `/afk` goal to an external HTTP solver. The solver token comes from `OMP_AFK_SOLVER_TOKEN`, the file named by `OMP_AFK_SOLVER_TOKEN_FILE` or `afk.solverToken`.
+- Launch omp with `--afk-solver <url>` to send every ask of that process to an external HTTP solver, print mode and task subagents included. omp checks `GET /v1/health` before the first turn, and again after `/restart`, and exits with status 1 when the URL is missing, invalid or carries a user name or password, the token file cannot be read, or the solver is unreachable, answers with a non-2xx status or speaks another protocol. The check's outcome, never the token, is visible to programs the agent runs in `OMP_ASK_NG_AFK_SOLVER`.
+- Set `afk.solverUrl` to send the asks of an `/afk` goal to an external HTTP solver. The solver token comes from `OMP_AFK_SOLVER_TOKEN`, the file named by `OMP_AFK_SOLVER_TOKEN_FILE` or `afk.solverToken`, and is sent only to the solver URL's own origin.
 - The solver receives each ask as Markdown with the evidence read from disk and small pictures inlined, and may answer with JSON, an event stream with progress, or `202 Accepted` and a later result; an interrupted ask is cancelled on the solver.
 
 ### Changed
