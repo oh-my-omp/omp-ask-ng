@@ -10,8 +10,8 @@
 
 ### Changed
 
-- `/afk` asks are now answered by a read-only subagent by default (`afk.askPolicy=subagent`). It reads the project before it replies in plain language and refuses questions that need your explicit authorization instead of opening a form; `defer` and `proxy` remain available.
-- Solver and subagent asks skip the readability check and never fall back to a form; their replies are labeled by source and listed in the goal's end report.
+- `/afk` asks are now answered by a read-only subagent by default (`afk.askPolicy=subagent`). It reads the project before it replies in plain language and refuses questions that need your explicit authorization instead of opening a form. To keep the previous behavior, set `afk.askPolicy` to `defer`; `proxy` remains available too.
+- Solver and subagent asks skip the readability check and never fall back to a form; their replies are labeled by source, tell the agent to record each declined question as a blocker and continue, and are listed in the goal's end report.
 
 ## [0.5.1] - 2026-12-08
 
