@@ -74,6 +74,61 @@ function sseResponse(chunks: readonly string[]): Response {
 	return new Response(stream, { headers: { "content-type": "text/event-stream" } });
 }
 
+class Heard {
+	readonly messages: string[] = [];
+	private wake: (() => void) | undefined;
+
+	readonly add = (message: string): void => {
+		this.messages.push(message);
+		this.wake?.();
+	};
+
+	async reach(count: number): Promise<void> {
+		while (this.messages.length < count) {
+			const { promise, resolve } = Promise.withResolvers<void>();
+			this.wake = resolve;
+			await promise;
+		}
+	}
+}
+
+function stepwiseSse(chunks: readonly string[], heard: Heard): Response {
+	let next = 0;
+	const stream = new ReadableStream<Uint8Array>({
+		async pull(controller) {
+			const chunk = chunks[next];
+			if (chunk === undefined) {
+				controller.close();
+				return;
+			}
+			await heard.reach(next);
+			next += 1;
+			controller.enqueue(encoder.encode(chunk));
+		},
+	});
+	return new Response(stream, { headers: { "content-type": "text/event-stream" } });
+}
+
+function truncatingSolver(head: string): Bun.TCPSocketListener<undefined> {
+	return Bun.listen({
+		hostname: "127.0.0.1",
+		port: 0,
+		socket: {
+			data(socket) {
+				socket.end(`HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 100\r\n\r\n${head}`);
+			},
+		},
+	});
+}
+
+async function deadPort(): Promise<number> {
+	const dead = Bun.serve({ port: 0, fetch: () => new Response("") });
+	const port = dead.port;
+	await dead.stop(true);
+	if (port === undefined) throw new Error("no port");
+	return port;
+}
+
 function hangingSse(chunks: readonly string[]): Response {
 	const stream = new ReadableStream<Uint8Array>({
 		start(controller) {
@@ -219,6 +274,21 @@ describe("solveAsk direct JSON", () => {
 		const solved = await solveAsk(endpoint(), baseAsk(), {});
 		expect(solved.kind).toBe("failed");
 		if (solved.kind === "failed") expect(solved.error).toContain("without a non-empty answer");
+		handler = () => json({ reply: "wrong field" });
+		const missing = await solveAsk(endpoint(), baseAsk(), {});
+		expect(missing.kind === "failed" ? missing.error : missing).toContain("without a non-empty answer");
+	});
+
+	it("fails instead of throwing when the connection drops while the JSON body is read", async () => {
+		const truncating = truncatingSolver('{"answer":"half');
+		const base = `http://127.0.0.1:${truncating.port}`;
+		try {
+			const solved = await solveAsk({ base: new URL(`${base}/`), token: undefined }, baseAsk(), {});
+			expect(solved.kind).toBe("failed");
+			if (solved.kind === "failed") expect(solved.error).toContain(base);
+		} finally {
+			truncating.stop(true);
+		}
 	});
 });
 
@@ -235,32 +305,37 @@ describe("solveAsk event streams", () => {
 	});
 
 	it("keeps events whose text is split across chunks", async () => {
+		const heard = new Heard();
 		handler = () =>
-			sseResponse([
-				"event: sta",
-				"tus\nda",
-				'ta: {"mess',
-				'age":"split status"}\n\nevent: answer\ndata: {"ans',
-				'wer":"split answer"}\n\n',
-			]);
-		const statuses: string[] = [];
-		const solved = await solveAsk(endpoint(), baseAsk(), { onStatus: (message) => statuses.push(message) });
+			stepwiseSse(
+				[
+					'event: status\ndata: {"message":"one"}\n\nevent: sta',
+					'tus\ndata: {"message":"two"}\n\nevent: status\nda',
+					'ta: {"message":"three"}\n\nevent: status\ndata: {"mess',
+					'age":"four"}\n\nevent: answer\ndata: {"ans',
+					'wer":"split answer"}\n\n',
+				],
+				heard,
+			);
+		const solved = await solveAsk(endpoint(), baseAsk(), { onStatus: heard.add });
 		expect(solved).toEqual({ kind: "answered", answer: "split answer" });
-		expect(statuses).toEqual(["split status"]);
+		expect(heard.messages).toEqual(["one", "two", "three", "four"]);
 	});
 
 	it("dispatches no extra empty line when a CRLF pair is split between chunks", async () => {
+		const heard = new Heard();
 		handler = () =>
-			sseResponse([
-				": keepalive\r\n\r",
-				"\nevent: status\r",
-				'\ndata: {"message":"tick"}\r\n\r',
-				'\nevent: answer\r\ndata: {"answer":"crlf ok"}\r\n\r\n',
-			]);
-		const statuses: string[] = [];
-		const solved = await solveAsk(endpoint(), baseAsk(), { onStatus: (message) => statuses.push(message) });
+			stepwiseSse(
+				[
+					'event: status\r\ndata: {"message":"one"}\r\n\r\nevent: status\r',
+					'\ndata: {"message":"two"}\r\n\r\nevent: answer\r\ndata: {"answer":"crlf ok"}\r\n\r',
+					"\n",
+				],
+				heard,
+			);
+		const solved = await solveAsk(endpoint(), baseAsk(), { onStatus: heard.add });
 		expect(solved).toEqual({ kind: "answered", answer: "crlf ok" });
-		expect(statuses).toEqual(["tick"]);
+		expect(heard.messages).toEqual(["one", "two"]);
 	});
 
 	it("treats a bare carriage return as a line ending", async () => {
@@ -270,6 +345,20 @@ describe("solveAsk event streams", () => {
 		const solved = await solveAsk(endpoint(), baseAsk(), { onStatus: (message) => statuses.push(message) });
 		expect(solved).toEqual({ kind: "answered", answer: "cr answer" });
 		expect(statuses).toEqual(["cr only"]);
+	});
+
+	it("ignores a status event without a message and still returns the answer", async () => {
+		const statuses: string[] = [];
+		handler = () => sseResponse(["event: status\ndata: {}\n\n", 'event: answer\ndata: {"answer":"after a bare status"}\n\n']);
+		const solved = await solveAsk(endpoint(), baseAsk(), { onStatus: (message) => statuses.push(message) });
+		expect(solved).toEqual({ kind: "answered", answer: "after a bare status" });
+		expect(statuses).toEqual([]);
+	});
+
+	it("fails on an answer event whose answer is blank", async () => {
+		handler = () => sseResponse(['event: answer\ndata: {"answer":"  "}\n\n']);
+		const solved = await solveAsk(endpoint(), baseAsk(), {});
+		expect(solved.kind).toBe("failed");
 	});
 
 	it("fails with the remote reason on an error event", async () => {
@@ -313,6 +402,28 @@ describe("solveAsk recovery polling", () => {
 		if (solved.kind === "failed") expect(solved.error).toContain("solver crashed");
 	});
 
+	it("returns cancelled with the reason when the polled ask was cancelled", async () => {
+		handler = (request) => {
+			if (request.method === "POST") return sseResponse(['event: status\ndata: {"message":"started"}\n\n']);
+			return json({ status: "cancelled", reason: "lead withdrew it" });
+		};
+		expect(await solveAsk(endpoint(), baseAsk(), { pollIntervalMs: 10 })).toEqual({ kind: "cancelled", reason: "lead withdrew it" });
+	});
+
+	it("fails after five server errors in a row while polling", async () => {
+		handler = (request) => {
+			if (request.method === "POST") return sseResponse(['event: status\ndata: {"message":"started"}\n\n']);
+			return new Response("lead offline", { status: 503 });
+		};
+		const solved = await solveAsk(endpoint(), baseAsk(), { pollIntervalMs: 10 });
+		expect(solved.kind).toBe("failed");
+		if (solved.kind === "failed") {
+			expect(solved.error).toContain("503");
+			expect(solved.error).toContain("lead offline");
+		}
+		expect(received.filter((entry) => entry.method === "GET" && entry.pathname === "/v1/asks/ask-1")).toHaveLength(5);
+	});
+
 	it("fails when the polled ask is gone", async () => {
 		handler = (request) => {
 			if (request.method === "POST") return sseResponse(['event: status\ndata: {"message":"started"}\n\n']);
@@ -339,6 +450,25 @@ describe("solveAsk accepted asks", () => {
 		expect(solved).toEqual({ kind: "answered", answer: "accepted answer" });
 		expect(received.map((entry) => entry.pathname)).toEqual(["/v1/asks", "/events/remote-1"]);
 		expect(received[1]?.accept).toBe("text/event-stream");
+	});
+
+	it("resolves a relative eventsUrl under the base path even when the base has no trailing slash", async () => {
+		handler = (request) => {
+			const path = new URL(request.url).pathname;
+			if (request.method === "POST") return json({ id: "remote-3", eventsUrl: "events/remote-3" }, 202);
+			if (path === "/broker/events/remote-3") return sseResponse(['event: answer\ndata: {"answer":"prefixed answer"}\n\n']);
+			return new Response("not found", { status: 404 });
+		};
+		const solved = await solveAsk(endpoint(undefined, "/broker"), baseAsk(), {});
+		expect(solved).toEqual({ kind: "answered", answer: "prefixed answer" });
+		expect(received.map((entry) => entry.pathname)).toEqual(["/broker/v1/asks", "/broker/events/remote-3"]);
+	});
+
+	it("fails on a 202 body without an id", async () => {
+		handler = () => json({ eventsUrl: "/events/none" }, 202);
+		const solved = await solveAsk(endpoint(), baseAsk(), {});
+		expect(solved.kind).toBe("failed");
+		expect(received.map((entry) => entry.pathname)).toEqual(["/v1/asks"]);
 	});
 
 	it("polls the 202 id when the default events endpoint is missing", async () => {
@@ -375,6 +505,33 @@ describe("solveAsk request failures", () => {
 			expect(solved.error).toContain("OMP_AFK_SOLVER_TOKEN_FILE");
 			expect(solved.error).toContain("afk.solverToken");
 		}
+	});
+
+	it("fails on POST 403 as rejected credentials", async () => {
+		handler = () => new Response("forbidden", { status: 403 });
+		const solved = await solveAsk(endpoint("wrong"), baseAsk(), {});
+		expect(solved.kind).toBe("failed");
+		if (solved.kind === "failed") {
+			expect(solved.error).toContain("403");
+			expect(solved.error).toContain("OMP_AFK_SOLVER_TOKEN_FILE");
+		}
+	});
+
+	it("fails on another POST 4xx with the status and body", async () => {
+		handler = () => new Response("prompt too large", { status: 413 });
+		const solved = await solveAsk(endpoint(), baseAsk(), {});
+		expect(solved.kind).toBe("failed");
+		if (solved.kind === "failed") {
+			expect(solved.error).toContain("413");
+			expect(solved.error).toContain("prompt too large");
+		}
+	});
+
+	it("fails when nothing listens at the solver URL", async () => {
+		const port = await deadPort();
+		const solved = await solveAsk({ base: new URL(`http://127.0.0.1:${port}/`), token: undefined }, baseAsk(), {});
+		expect(solved.kind).toBe("failed");
+		if (solved.kind === "failed") expect(solved.error).toContain(`http://127.0.0.1:${port}/v1/asks`);
 	});
 
 	it("fails on POST 500 with the status and body", async () => {

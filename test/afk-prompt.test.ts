@@ -59,6 +59,7 @@ const question: AskQuestion = {
 			{ kind: "file", path: "tool.bin", note: "an executable" },
 			{ kind: "file", path: "missing.txt", note: "gone since the ask" },
 			{ kind: "text", source: "bun test", text: "3 pass\n0 fail", lang: "text", note: "after the change" },
+			{ kind: "text", source: "`git log`", text: "abc123 ship it" },
 		],
 		demo: { kind: "frames", frames: [{ body: "```\nbefore\n```", caption: "how it shows now" }] },
 	},
@@ -68,12 +69,16 @@ const bundle = await loadAskBundle([question], dir);
 const prompt = await renderAskPrompt(bundle, { cwd: dir, objective: "ship the AFK solver" });
 
 describe("renderAskPrompt", () => {
-	it("opens with the cwd, the objective and the reply format", () => {
+	it("opens with the cwd and the objective, gives the question with its brief, and ends with the reply format", () => {
 		expect(prompt).toContain(`An AI coding agent working in \`${dir}\` called its \`ask\` tool while the user was away.`);
 		expect(prompt).toContain("You are not the user and cannot authorize anything on the user's behalf");
 		expect(prompt).toContain("Objective: ship the AFK solver");
 		expect(prompt.trimEnd().endsWith("one answer per question id, naming the id before each answer.")).toBe(true);
 		expect(prompt).toContain("## 1. `restart-pboard` — Restart policy");
+		expect(prompt).toContain("Should the pboard service restart now, or drain its queue first?");
+		expect(prompt).toContain("src/restart.ts:2 holds the restart flag");
+		expect(prompt).toContain("Whether the restart happens before or after the queue drains");
+		expect(prompt).toContain("A restart frees the lock immediately; draining keeps every job");
 	});
 
 	it("writes every disk line with its line number inside a fence longer than the code's own backticks", () => {
@@ -86,13 +91,15 @@ describe("renderAskPrompt", () => {
 		expect(prompt).toContain("**Evidence — quoted from `bun test` by the agent (not read from disk)**");
 		expect(prompt).toContain("```text\n3 pass\n0 fail\n```");
 		expect(prompt).toContain("Note: after the change");
+		expect(prompt).toContain("`` `git log` ``");
 	});
 
 	it("inlines the small GIF as base64 and leaves the oversized PNG out with its size", () => {
 		expect(prompt.match(/data:image\/gif;base64,/g)?.length).toBe(2);
 		expect(prompt).toContain("![dot.gif](data:image/gif;base64,");
 		expect(prompt).toContain("![Option demo](data:image/gif;base64,");
-		expect(prompt).toContain("`big.png` is 307208 bytes, over the 256 KiB inline limit, so it is not inlined.");
+		expect(prompt).toContain("`big.png` is 307208 bytes");
+		expect(prompt).not.toContain("![big.png]");
 	});
 
 	it("states that a binary is not text and why a missing file cannot be read", () => {
@@ -119,8 +126,8 @@ describe("renderAskPrompt", () => {
 		expect(prompt).toContain("3. **Leave it**\n   Tradeoff: no downtime, but the queue stays stuck");
 	});
 
-	it("links a non-picture demo file instead of inlining it", () => {
-		expect(prompt).toContain("**Option demo**");
-		expect(prompt).toContain("The file is not inlined; it is available at file://");
+	it("names a non-picture demo file and says its content is not included, without a link the reader cannot open", () => {
+		expect(prompt).toContain(`\`${join(dir, "notes.txt")}\``);
+		expect(prompt).not.toContain("file://");
 	});
 });

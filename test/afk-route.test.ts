@@ -48,13 +48,13 @@ afterEach(() => {
 });
 
 describe("which backend answers an ask", () => {
-	it("sends every ask of a --afk-solver process to that solver, over afk.solverUrl and the policy, with or without a goal", async () => {
+	it("routes every ask of a --afk-solver process to that solver, ahead of afk.solverUrl and the policy, with or without a goal", async () => {
 		await override({ "afk.solverUrl": "http://127.0.0.1:8/configured", "afk.askPolicy": "defer" });
 		expect(await routeOf(forced, "goal-1:entry", { cwd })).toEqual({ kind: "solver", endpoint: forcedEndpoint, goal: "goal-1:entry" });
 		expect(await routeOf(forced, undefined, { cwd })).toEqual({ kind: "solver", endpoint: forcedEndpoint, goal: undefined });
 	});
 
-	it("refuses every ask after a failed --afk-solver start instead of falling back to a form or a subagent", async () => {
+	it("routes every ask after a failed --afk-solver start to a refusal, never to the form or a subagent", async () => {
 		await override({});
 		expect(await routeOf({ kind: "failed", message: "health check failed" }, "goal-1:entry", { cwd })).toEqual({
 			kind: "refused",
@@ -66,12 +66,12 @@ describe("which backend answers an ask", () => {
 		});
 	});
 
-	it("keeps the user form outside an /afk goal even when afk.solverUrl is set", async () => {
+	it("routes an ask outside an /afk goal to the user form even when afk.solverUrl is set", async () => {
 		await override({ "afk.solverUrl": "http://127.0.0.1:8/configured" });
 		expect(await routeOf(off, undefined, { cwd })).toEqual({ kind: "human" });
 	});
 
-	it("sends an /afk ask to afk.solverUrl before the policy, and refuses an invalid URL without falling back", async () => {
+	it("routes an /afk ask to afk.solverUrl ahead of the policy, and an invalid URL to a refusal", async () => {
 		await override({ "afk.solverUrl": "http://127.0.0.1:8/configured", "afk.askPolicy": "proxy" });
 		const route = await routeOf(off, "goal-1:entry", { cwd });
 		expect(route.kind === "solver" ? [route.endpoint.base.href, route.goal] : route).toEqual([
@@ -84,7 +84,14 @@ describe("which backend answers an ask", () => {
 		expect(refused.kind === "refused" ? refused.message : "").toStartWith("afk.solverUrl: ");
 	});
 
-	it("refuses an /afk ask when the token file named for afk.solverUrl cannot be read", async () => {
+	it("routes an /afk ask to a refusal when afk.solverUrl is not a string", async () => {
+		await override({ "afk.solverUrl": 42 });
+		const route = await routeOf(off, "goal-1:entry", { cwd });
+		expect(route.kind).toBe("refused");
+		expect(route.kind === "refused" ? route.message : "").toContain("afk.solverUrl");
+	});
+
+	it("routes an /afk ask to a refusal when the token file named for afk.solverUrl cannot be read", async () => {
 		await override({ "afk.solverUrl": "http://127.0.0.1:8/configured" });
 		delete process.env[SOLVER_TOKEN_ENV];
 		process.env[SOLVER_TOKEN_FILE_ENV] = join(cwd, "absent.token");
@@ -94,7 +101,7 @@ describe("which backend answers an ask", () => {
 		);
 	});
 
-	it("answers an /afk ask without afk.solverUrl with the read-only subagent by default, and keeps explicit defer and proxy", async () => {
+	it("routes an /afk ask without afk.solverUrl to the read-only subagent by default, and to explicit defer and proxy", async () => {
 		await override({});
 		expect(await routeOf(off, "goal-1:entry", { cwd })).toEqual({ kind: "subagent", goal: "goal-1:entry" });
 		await override({ "afk.askPolicy": "defer" });

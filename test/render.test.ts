@@ -101,7 +101,7 @@ afterEach(() => {
 });
 
 describe("renderAskResult for an unattended answer", () => {
-	it("labels the external solver and the read-only subagent apart from each other and from the user's answers", () => {
+	it("labels the external solver and the read-only subagent apart from each other", () => {
 		for (const native of [false, true]) {
 			setNativeRenderingForTest(native);
 			const solver = renderAskResult(automaticResult("solver", "AFK solver answer from http://127.0.0.1:7070. Use JSON."), settled, args);
@@ -110,7 +110,10 @@ describe("renderAskResult for an unattended answer", () => {
 				[{ t: "AFK solver answer from http://127.0.0.1:7070. Use JSON." }],
 			]);
 			const subagent = renderAskResult(automaticResult("subagent", "AFK read-only subagent reply. Use CSV."), settled, args);
-			expect(texts(subagent)[0]).toEqual([{ t: "AFK · Read-only subagent", s: "accent" }]);
+			expect(texts(subagent)).toEqual([
+				[{ t: "AFK · Read-only subagent", s: "accent" }],
+				[{ t: "AFK read-only subagent reply. Use CSV." }],
+			]);
 		}
 	});
 
