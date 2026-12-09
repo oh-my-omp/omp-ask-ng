@@ -3,11 +3,14 @@ import type { AskToolDetails, ExtensionAPI, ExtensionContext, ToolDefinition } f
 import { journalJudgmentUsage, resolveJudge, sharedJudgmentCache } from "@oh-my-pi/pi-coding-agent/judgment";
 import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
 import { isLocalAgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session-handle";
+import type {} from "@oh-my-pi/pi-coding-agent/tools/context";
 import { ToolAbortError } from "@oh-my-pi/pi-coding-agent/tools/tool-errors";
 import { tr } from "./omomp-shared/i18n.ts";
 import { omompTool } from "./omomp-shared/tool-entry.ts";
+import { openAdvisor } from "./src/afk-advisor.ts";
+import { sessionArbiter } from "./src/afk-arbiter.ts";
 import { type AfkGoal, installAfkGoal } from "./src/afk-goal.ts";
-import { AfkHumanRequired, proxyAsk } from "./src/afk-proxy.ts";
+import { AfkHumanRequired, type Discussion, proxyAsk } from "./src/afk-proxy.ts";
 import { resolveEvidence } from "./src/brief.ts";
 import { resolveDemos } from "./src/demo.ts";
 import { DESCRIPTION, docTopics, registerAskTopics } from "./src/description.ts";
@@ -20,6 +23,10 @@ import { type AskParamsWire, type AskQuestion, parametersSchema, parseParams } f
 import { readAfkPolicy, readReadabilityJudge } from "./src/settings.ts";
 import { withSkillAskRule } from "./src/skill-prompt.ts";
 import { ensureTernPlugin, ternNotice } from "./src/tern-setup.ts";
+
+export interface AskBackends extends Discussion {
+	judge(ctx: ExtensionContext): NoulJudge | undefined;
+}
 
 function sessionJudge(ctx: ExtensionContext): NoulJudge | undefined {
 	const session = AgentRegistry.global()
@@ -41,7 +48,14 @@ function sessionJudge(ctx: ExtensionContext): NoulJudge | undefined {
 	return chain.primaryModel() === undefined ? undefined : chain;
 }
 
-function screen(ctx: ExtensionContext, questions: readonly AskQuestion[], signal: AbortSignal | undefined): Promise<Gate> {
+const SESSION_BACKENDS: AskBackends = { judge: sessionJudge, openAdvisor, openArbiter: sessionArbiter };
+
+function screen(
+	backends: AskBackends,
+	ctx: ExtensionContext,
+	questions: readonly AskQuestion[],
+	signal: AbortSignal | undefined,
+): Promise<Gate> {
 	return gateUnlessRetry(ctx.sessionManager.getBranch(), async () => {
 		const warn = (message: string) => ctx.ui.notify?.(`ask-ng: ${message}`, "warning");
 		let enabled: boolean;
@@ -52,7 +66,7 @@ function screen(ctx: ExtensionContext, questions: readonly AskQuestion[], signal
 			return { kind: "pass" };
 		}
 		if (!enabled) return { kind: "pass" };
-		const judge = sessionJudge(ctx);
+		const judge = backends.judge(ctx);
 		return judge === undefined ? { kind: "pass" } : readabilityGate(judge, questions, signal, warn);
 	});
 }
@@ -62,15 +76,15 @@ function deferredText(questions: readonly AskQuestion[]): string {
 }
 
 async function ask(
+	backends: AskBackends,
 	afk: AfkGoal,
 	ctx: ExtensionContext,
 	params: AskParamsWire,
 	signal: AbortSignal | undefined,
 	onUpdate: AgentToolUpdateCallback<AskDetails> | undefined,
 ): Promise<AgentToolResult<AskDetails>> {
-	const call = ctx.toolContext?.toolCall;
-	const steering = typeof call === "object" && call !== null && "steeringSignal" in call ? call.steeringSignal : undefined;
-	if (!(steering instanceof AbortSignal) || afk.active(ctx) === undefined) return routeAsk(afk, ctx, params, signal, onUpdate);
+	const steering = ctx.toolContext?.toolCall?.steeringSignal;
+	if (steering === undefined || afk.active(ctx) === undefined) return routeAsk(backends, afk, ctx, params, signal, onUpdate);
 	const user = new AbortController();
 	const onSteer = () => {
 		if (steering.reason === "user") user.abort(new ToolAbortError("Ask interrupted by message"));
@@ -80,13 +94,14 @@ async function ask(
 	try {
 		const until = signal ? AbortSignal.any([signal, user.signal]) : user.signal;
 		until.throwIfAborted();
-		return await routeAsk(afk, ctx, params, until, onUpdate);
+		return await routeAsk(backends, afk, ctx, params, until, onUpdate);
 	} finally {
 		steering.removeEventListener("abort", onSteer);
 	}
 }
 
 async function routeAsk(
+	backends: AskBackends,
 	afk: AfkGoal,
 	ctx: ExtensionContext,
 	params: AskParamsWire,
@@ -99,7 +114,7 @@ async function routeAsk(
 	const invoke = ctx.invokeTool;
 	if (invoke === undefined) return rejectedResult(["ask needs an interactive session, and this session cannot prompt the user"]);
 
-	const gate = await screen(ctx, questions, signal);
+	const gate = await screen(backends, ctx, questions, signal);
 	switch (gate.kind) {
 		case "pass":
 			break;
@@ -129,7 +144,7 @@ async function routeAsk(
 		}
 		if (policy === "proxy") {
 			try {
-				const text = await proxyAsk(ctx, questions, signal);
+				const text = await proxyAsk(ctx, backends, questions, signal);
 				signal?.throwIfAborted();
 				if (afk.active(ctx) !== token) throw new ToolAbortError("AFK goal ended during discussion");
 				afk.record(ctx, token, questions, "proxy", text);
@@ -154,7 +169,7 @@ async function routeAsk(
 	return { ...human, content: [...human.content, { type: "text", text: deferredText(postponed) }] };
 }
 
-export default function askNg(pi: ExtensionAPI): void {
+export function installAsk(pi: ExtensionAPI, backends: AskBackends): void {
 	registerAskTopics();
 	const afk = installAfkGoal(pi);
 	const tool = {
@@ -167,7 +182,7 @@ export default function askNg(pi: ExtensionAPI): void {
 		concurrency: "exclusive",
 		strict: true,
 		loadMode: "essential",
-		execute: (_toolCallId, params, signal, onUpdate, ctx) => ask(afk, ctx, params, signal, onUpdate),
+		execute: (_toolCallId, params, signal, onUpdate, ctx) => ask(backends, afk, ctx, params, signal, onUpdate),
 		renderResult: (result, options, _theme, args) => renderAskResult(result, options, args),
 		mergeCallAndResult: true,
 	} satisfies ToolDefinition<typeof parametersSchema, AskDetails> & {
@@ -176,16 +191,20 @@ export default function askNg(pi: ExtensionAPI): void {
 		mergeCallAndResult: true;
 	};
 	pi.registerTool(omompTool(tool));
-	const tern = ensureTernPlugin();
-	pi.on("session_start", async (_event, ctx) => {
-		if (ctx.agent.kind !== "main") return;
-		const notice = ternNotice(await tern);
-		if (notice !== null) ctx.ui.notify(notice.text, notice.level);
-	});
 	// CACHE-PREFIX-EXEMPT(context-mutation): appends the fixed SKILL_ASK_RULE once to each user skill prompt, so every request carries the same bytes
 	pi.on("context", (event) => {
 		if (!pi.getActiveTools().includes("ask")) return undefined;
 		const messages = withSkillAskRule(event.messages);
 		return messages === undefined ? undefined : { messages };
+	});
+}
+
+export default function askNg(pi: ExtensionAPI): void {
+	installAsk(pi, SESSION_BACKENDS);
+	const tern = ensureTernPlugin();
+	pi.on("session_start", async (_event, ctx) => {
+		if (ctx.agent.kind !== "main") return;
+		const notice = ternNotice(await tern);
+		if (notice !== null) ctx.ui.notify(notice.text, notice.level);
 	});
 }
