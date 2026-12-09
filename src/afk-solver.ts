@@ -27,6 +27,12 @@ export function parseSolverUrl(raw: string): ParsedSolverUrl {
 			error: `${JSON.stringify(text)} is not a valid URL; expected an http or https base URL such as http://127.0.0.1:8080`,
 		};
 	}
+	if (base.username !== "" || base.password !== "") {
+		return {
+			ok: false,
+			error: `${JSON.stringify(withoutCredentials(base))} carries a user name or password; the AFK solver URL takes no credentials, ${TOKEN_HINT}`,
+		};
+	}
 	if (base.protocol !== "http:" && base.protocol !== "https:") {
 		return {
 			ok: false,
@@ -34,6 +40,22 @@ export function parseSolverUrl(raw: string): ParsedSolverUrl {
 		};
 	}
 	return { ok: true, base };
+}
+
+function withoutCredentials(url: URL): string {
+	const copy = new URL(url.href);
+	copy.username = "";
+	copy.password = "";
+	return copy.href;
+}
+
+export function shownSolverUrl(raw: string): string {
+	const text = raw.trim();
+	try {
+		return withoutCredentials(new URL(text));
+	} catch {
+		return text;
+	}
 }
 
 function pathPrefix(base: URL): string {
@@ -50,10 +72,10 @@ function endpointUrl(base: URL, path: string): URL {
 	return url;
 }
 
-function requestHeaders(endpoint: SolverEndpoint, accept: string, json: boolean): Record<string, string> {
+function requestHeaders(endpoint: SolverEndpoint, url: URL, accept: string, json: boolean): Record<string, string> {
 	const headers: Record<string, string> = { Accept: accept };
 	if (json) headers["Content-Type"] = "application/json";
-	if (endpoint.token !== undefined) headers.Authorization = `Bearer ${endpoint.token}`;
+	if (endpoint.token !== undefined && url.origin === endpoint.base.origin) headers.Authorization = `Bearer ${endpoint.token}`;
 	return headers;
 }
 
@@ -73,8 +95,15 @@ function authError(method: string, url: URL, status: number): string {
 	return `${method} ${url.href} returned HTTP ${status}: the solver rejected the credentials (${TOKEN_HINT}).`;
 }
 
-async function statusFailure(method: string, url: URL, response: Response): Promise<string> {
-	return `${method} ${url.href} returned HTTP ${response.status}: ${snippetOf(await response.text())}.`;
+async function statusFailure(method: string, url: URL, response: Response, signal: AbortSignal | undefined): Promise<string> {
+	let body: string;
+	try {
+		body = snippetOf(await response.text());
+	} catch (error) {
+		if (signal?.aborted) throw error;
+		body = `a response body that broke off (${networkText(error)})`;
+	}
+	return `${method} ${url.href} returned HTTP ${response.status}: ${body}.`;
 }
 
 async function discard(response: Response): Promise<void> {
@@ -140,7 +169,7 @@ export async function probeSolver(endpoint: SolverEndpoint, signal?: AbortSignal
 	signal?.addEventListener("abort", forward, { once: true });
 	if (signal?.aborted) controller.abort(signal.reason);
 	try {
-		const response = await fetch(url, { headers: requestHeaders(endpoint, "application/json", false), signal: controller.signal });
+		const response = await fetch(url, { headers: requestHeaders(endpoint, url, "application/json", false), signal: controller.signal });
 		const body = await response.text();
 		if (response.status === 401 || response.status === 403) return { ok: false, error: authError("GET", url, response.status) };
 		if (!response.ok) return { ok: false, error: `GET ${url.href} returned HTTP ${response.status}: ${snippetOf(body)}.` };
@@ -342,13 +371,13 @@ type PollReply =
 
 async function pollOnce(endpoint: SolverEndpoint, url: URL, signal: AbortSignal | undefined): Promise<PollReply> {
 	try {
-		const response = await fetch(url, { headers: requestHeaders(endpoint, "application/json", false), signal });
+		const response = await fetch(url, { headers: requestHeaders(endpoint, url, "application/json", false), signal });
 		if (response.status === 401 || response.status === 403) {
 			await discard(response);
 			return { kind: "final", solved: { kind: "failed", error: authError("GET", url, response.status) } };
 		}
 		if (response.status >= 500) return { kind: "failed-poll", error: `HTTP ${response.status}: ${snippetOf(await response.text())}` };
-		if (!response.ok) return { kind: "final", solved: { kind: "failed", error: await statusFailure("GET", url, response) } };
+		if (!response.ok) return { kind: "final", solved: { kind: "failed", error: await statusFailure("GET", url, response, signal) } };
 		const parsed = parseJson(await response.text());
 		return parsed.ok ? { kind: "body", value: parsed.value } : { kind: "failed-poll", error: `invalid JSON: ${parsed.error}` };
 	} catch (error) {
@@ -427,7 +456,7 @@ async function followEvents(
 ): Promise<Solved> {
 	let response: Response;
 	try {
-		response = await fetch(eventsUrl, { headers: requestHeaders(endpoint, "text/event-stream", false), signal });
+		response = await fetch(eventsUrl, { headers: requestHeaders(endpoint, eventsUrl, "text/event-stream", false), signal });
 	} catch (error) {
 		if (signal?.aborted) throw error;
 		return await pollAsk(endpoint, id, options, signal);
@@ -513,7 +542,7 @@ async function converse(
 	try {
 		response = await fetch(url, {
 			method: "POST",
-			headers: requestHeaders(endpoint, "text/event-stream, application/json", true),
+			headers: requestHeaders(endpoint, url, "text/event-stream, application/json", true),
 			body: JSON.stringify(body),
 			signal: options.signal,
 		});
@@ -527,7 +556,7 @@ async function converse(
 	}
 	if (response.status === 200) return await respondOk(endpoint, url, ask, response, options);
 	if (response.status === 202) return await respondAccepted(endpoint, url, response, options, markRemote);
-	return { kind: "failed", error: await statusFailure("POST", url, response) };
+	return { kind: "failed", error: await statusFailure("POST", url, response, options.signal) };
 }
 
 async function cancelRemote(endpoint: SolverEndpoint, id: string): Promise<void> {
@@ -537,7 +566,7 @@ async function cancelRemote(endpoint: SolverEndpoint, id: string): Promise<void>
 	try {
 		const response = await fetch(url, {
 			method: "DELETE",
-			headers: requestHeaders(endpoint, "application/json", false),
+			headers: requestHeaders(endpoint, url, "application/json", false),
 			signal: controller.signal,
 		});
 		await discard(response);

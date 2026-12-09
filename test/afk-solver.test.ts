@@ -166,10 +166,26 @@ describe("parseSolverUrl and solverLabel", () => {
 		if (!malformed.ok) expect(malformed.error).toContain(JSON.stringify("not a url"));
 	});
 
-	it("labels an endpoint by origin and prefix without userinfo, query or hash", () => {
-		const parsed = parseSolverUrl("https://user:pass@solver.example:8443/broker/?probe=1#frag");
+	it("labels an endpoint by origin and prefix without query or hash", () => {
+		const parsed = parseSolverUrl("https://solver.example:8443/broker/?probe=1#frag");
 		if (!parsed.ok) throw new Error(parsed.error);
 		expect(solverLabel(parsed.base)).toBe("https://solver.example:8443/broker");
+	});
+
+	it("refuses a URL that carries a user name or password, without repeating the password", () => {
+		for (const raw of [
+			"https://user:hunter2@solver.example/broker/",
+			"ftp://user:hunter2@solver.example",
+			"http://only-user@solver.example",
+		]) {
+			const parsed = parseSolverUrl(raw);
+			expect(parsed.ok).toBe(false);
+			if (!parsed.ok) {
+				expect(parsed.error).toContain("takes no credentials");
+				expect(parsed.error).toContain("OMP_AFK_SOLVER_TOKEN");
+				expect(parsed.error).not.toContain("hunter2");
+			}
+		}
 	});
 });
 
@@ -457,6 +473,48 @@ describe("solveAsk recovery polling", () => {
 		}
 	});
 
+	it("fails after five polls in a row whose body breaks off", async () => {
+		const broken = rawReply("200 OK", "application/json", '{"status":"ans', 100);
+		const solver = socketSolver([
+			rawReply("200 OK", "text/event-stream", 'event: status\ndata: {"message":"started"}\n\n'),
+			broken,
+			broken,
+			broken,
+			broken,
+			broken,
+		]);
+		try {
+			const solved = await solveAsk({ base: new URL(`http://127.0.0.1:${solver.listener.port}/`), token: undefined }, baseAsk(), {
+				pollIntervalMs: 10,
+			});
+			expect(solved.kind).toBe("failed");
+			if (solved.kind === "failed") expect(solved.error).toContain("failed 5 times in a row");
+			expect(solver.requests).toHaveLength(6);
+		} finally {
+			solver.listener.stop(true);
+		}
+	});
+
+	it("ends at once on a 4xx poll even when its body breaks off", async () => {
+		const solver = socketSolver([
+			rawReply("200 OK", "text/event-stream", 'event: status\ndata: {"message":"started"}\n\n'),
+			rawReply("404 Not Found", "text/plain", "no such", 100),
+		]);
+		try {
+			const solved = await solveAsk({ base: new URL(`http://127.0.0.1:${solver.listener.port}/`), token: undefined }, baseAsk(), {
+				pollIntervalMs: 10,
+			});
+			expect(solved.kind).toBe("failed");
+			if (solved.kind === "failed") {
+				expect(solved.error).toContain("returned HTTP 404");
+				expect(solved.error).toContain("broke off");
+			}
+			expect(solver.requests).toEqual(["POST /v1/asks HTTP/1.1", "GET /v1/asks/ask-1 HTTP/1.1"]);
+		} finally {
+			solver.listener.stop(true);
+		}
+	});
+
 	it("fails when the polled ask is gone", async () => {
 		handler = (request) => {
 			if (request.method === "POST") return sseResponse(['event: status\ndata: {"message":"started"}\n\n']);
@@ -483,6 +541,26 @@ describe("solveAsk accepted asks", () => {
 		expect(solved).toEqual({ kind: "answered", answer: "accepted answer" });
 		expect(received.map((entry) => entry.pathname)).toEqual(["/v1/asks", "/events/remote-1"]);
 		expect(received[1]?.accept).toBe("text/event-stream");
+	});
+
+	it("sends the bearer token only to the solver's own origin, not to an absolute eventsUrl elsewhere", async () => {
+		const elsewhere: (string | null)[] = [];
+		const other = Bun.serve({
+			port: 0,
+			fetch: (request) => {
+				elsewhere.push(request.headers.get("authorization"));
+				return sseResponse(['event: answer\ndata: {"answer":"answered elsewhere"}\n\n']);
+			},
+		});
+		try {
+			handler = () => json({ id: "remote-2", eventsUrl: `http://127.0.0.1:${other.port}/events/remote-2` }, 202);
+			const solved = await solveAsk(endpoint("secret"), baseAsk(), {});
+			expect(solved).toEqual({ kind: "answered", answer: "answered elsewhere" });
+			expect(received.map((entry) => entry.authorization)).toEqual(["Bearer secret"]);
+			expect(elsewhere).toEqual([null]);
+		} finally {
+			await other.stop(true);
+		}
 	});
 
 	it("resolves a relative eventsUrl under the base path even when the base has no trailing slash", async () => {
