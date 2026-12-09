@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+### Added
+
+- Launch omp with `--afk-solver <url>` to send every ask of that process to an external HTTP solver, print mode included. omp checks `GET /v1/health` before the first turn and exits with status 1 when the solver is unreachable or speaks another protocol.
+- Set `afk.solverUrl` to send the asks of an `/afk` goal to an external HTTP solver. The solver token comes from `OMP_AFK_SOLVER_TOKEN`, the file named by `OMP_AFK_SOLVER_TOKEN_FILE` or `afk.solverToken`.
+- The solver receives each ask as self-contained Markdown with the evidence read from disk, and may answer with JSON, an event stream with progress, or `202 Accepted` and a later result; an interrupted ask is cancelled on the solver.
+
+### Changed
+
+- `/afk` asks are now answered by a read-only subagent by default (`afk.askPolicy=subagent`). It replies in plain language and refuses questions that need your explicit authorization instead of opening a form; `defer` and `proxy` remain available.
+- Solver and subagent asks skip the readability check and never fall back to a form; their replies are labeled by source and listed in the goal's end report.
+
 ## [0.5.1] - 2026-12-08
 
 ### Changed

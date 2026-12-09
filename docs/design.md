@@ -24,7 +24,12 @@ flowchart LR
   m[model] --> t["ask (plugin tool)"]
   t --> v{validate}
   v -- invalid --> e[rejection back to model]
-  v -- ok --> i{"ctx.invokeTool present"}
+  v -- ok --> u{route}
+  u -- "--afk-solver, or /afk with afk.solverUrl" --> s["Markdown prompt to the HTTP solver"]
+  u -- "/afk with policy subagent" --> sa["Markdown prompt to a read-only subagent"]
+  s --> n["free-text reply, marked as not the user's answer"]
+  sa --> n
+  u -- "no /afk, or /afk with policy defer or proxy" --> i{"ctx.invokeTool present"}
   i -- no --> e
   i -- yes --> r{readability check}
   r -- "hard to read" --> e
@@ -36,7 +41,7 @@ flowchart LR
 
 The entry is the package-root `index.ts`, declared by `omp.extensions` in `package.json`. It registers the tool under the native name `ask`, so the model reads this plugin's description (`src/description.ts`) instead of `prompts/tools/ask.md`, and gives the transcript card the tool's own `renderResult`. A same-named tool that is not the built-in draws the generic card unless it has render hooks; with them Tern's omp view shows the host ask presenter's card, whose body the hooks' nodes replace when they return any (`packages/coding-agent/src/modes/interactive/transcript.tsx#presentCard`, `packages/coding-agent/src/ui/tools/legacy.ts#legacyView`), and omp's classic terminal draws the nodes alone in its custom-tool box, with no head of its own (`packages/coding-agent/src/ui/styles/tools/legacy.ts`). `src/render.ts#renderAskResult` therefore returns nothing in Tern's view (`nativeRendering()`), so the host presenter draws the whole card from `details`, its answer rows included. In the classic terminal it draws the card itself: a head row with a status glyph (a spinner while the result is partial, an error mark for a rejected ask, a warning mark after a timeout), the `Ask` label and the first question with the question count, then each question, its answer or the no-answer line, its option notes and the timeout notice, cut to a few lines unless the card is expanded and left at the head row while the result is partial. Text from the model or the user has control characters removed and tabs expanded; the label, the no-answer line and the timeout notice are translated when the card is drawn. `mergeCallAndResult` makes the call and its result one card in Tern's view, as the host's own ask card is, instead of the call's waiting line over the answers. It declares `approval: "read"` and `concurrency: "exclusive"`, as the native `AskTool` does: the host has one ask slot over the composer, and a second form would take it from the first.
 
-**Why `ctx.invokeTool` and not `ctx.ui.formDialog`.** The host's `ask` closes its form when the user sends a message, through the tool call's steering signal, and tells the user so. The extension context passes no steering signal (`packages/coding-agent/src/extensibility/extensions/runner.ts`), so a plugin calling `formDialog` itself would show a form that ignores the message the host says will skip it. Invoking the host's tool also brings its timeout, notification, plan-mode rule and field-by-field fallback without a second copy. `ctx.invokeTool` exists only where the host built its own `ask`, which it does only for sessions that can prompt the user; without it the call is rejected before any check, so print mode never hangs.
+**Why `ctx.invokeTool` and not `ctx.ui.formDialog`.** The host's `ask` closes its form when the user sends a message, through the tool call's steering signal, and tells the user so. The extension context passes no steering signal (`packages/coding-agent/src/extensibility/extensions/runner.ts`), so a plugin calling `formDialog` itself would show a form that ignores the message the host says will skip it. Invoking the host's tool also brings its timeout, notification, plan-mode rule and field-by-field fallback without a second copy. `ctx.invokeTool` exists only where the host built its own `ask`, which it does only for sessions that can prompt the user; without it an ask bound for the user form is rejected before the readability check, so print mode never hangs. The unattended routes below never need it.
 
 ## The compiled form
 
@@ -53,6 +58,26 @@ The entry is the package-root `index.ts`, declared by `omp.extensions` in `packa
 ## Result
 
 The host's result keeps its `details` and the image blocks of pasted option notes; `src/result.ts#answeredResult` replaces its first text block with one line per question in input order (`id: label`, `id: "text"`, `id: (no answer)`, `id: (timed out: …)`), then the option notes, and gives the model's option label in place of the shown option text in both the text and `details` (`answers[].answer`, `notes[].option`). `details.timedOut` turns every blank line into "decide it yourself", which is sound only because nothing was preselected. A host error passes through unchanged, and so does a form closed by a message: the host's `ask` throws its own interruption notice carrying the answers given so far (`packages/coding-agent/src/tools/ask.ts`, `abortError`), which never reaches the plugin as a result.
+
+## Unattended asks
+
+Right after validation, `src/afk-route.ts#routeOf` decides who answers, before the readability check and before `ctx.invokeTool` is consulted:
+
+| Situation | Route |
+|---|---|
+| launched with `--afk-solver <url>` and its health check passed | the external solver, with or without a goal |
+| `--afk-solver` given but its health check failed or has not run | an error result; a failed check has already ended the process |
+| active `/afk` goal and `afk.solverUrl` set | the external solver; an invalid URL or unreadable token file is an error result |
+| active `/afk` goal, `afk.askPolicy` `subagent` (the default) | a read-only subagent |
+| active `/afk` goal, `afk.askPolicy` `defer` or `proxy` | the user-form path with that away policy |
+| anything else | the user form |
+
+- **Natural language out and in.** The solver and subagent routes read evidence and demos from disk the way the form does (`src/afk-prompt.ts#loadAskBundle`, which the form path also uses) and write the whole batch as one self-contained Markdown prompt (`renderAskPrompt`): brief, evidence lines with their numbers, quoted text, small pictures as data URIs, demos, and each option's tradeoff, holds-when, cost and recommendation. The reader may run on another machine and sees no file system. The reply is free text and need not name an option. The result puts it under a line saying it is not the user's answer and grants no permission, `details.afk` names the source for the card, and inside an active goal it is recorded with the decision kind `solver` or `subagent` for the end report.
+- **No fallback.** A solver or subagent failure is an error result that tells the agent to record a blocker and continue; it never opens a form or switches to another route, because an unattended session has nobody to answer a form.
+- **No readability check.** The check asks whether a person who sees only the dialog can follow it. A solver or subagent gets the full technical text and the evidence, and a rewrite for a lay reader removes the detail an automated answer needs; in the session behind #71 such a rejection was followed by a form that blocked an unattended goal for almost two hours.
+- **`--afk-solver`.** The flag is registered with `pi.registerFlag`, so omp parses it instead of refusing it as unknown. `src/afk-forced.ts` reads it at the main session's `session_start`, which omp emits before the first turn, reads the token and calls `GET /v1/health`. A failed check writes the error to stderr and the UI and exits with status 1 through `postmortem.quit`, the host's own cleanup-then-exit path. `ctx.shutdown()` cannot carry the failure: interactive mode quits with status 0 and print mode treats it as a no-op, so the first turn would still run.
+- **HTTP client.** `src/afk-solver.ts` only makes outgoing requests. It reads a `200` JSON answer, parses a `200` event stream itself (comments ignored, `status` events passed to the tool's `onUpdate`), and for a stream that ends without a final event, or a `202` without a usable event stream, polls `GET /v1/asks/:id`. Network failures and `5xx` while polling are retried five times in a row; any other `4xx` ends the ask with an error. An abort sends `DELETE /v1/asks/:id` with a two-second limit, then aborts the call.
+- **Subagent.** `src/afk-subagent.ts` runs one turn of the `afk:subagent` agent (a project agent of that name replaces the bundled definition, as for the advisor roles) through `src/read-only-agent.ts`, the runner the `proxy` advisors also use: read, grep and glob inside the working directory and one final yield of `{ answer }`; `ask` and every writing tool are blocked. Its message is the AFK intent the advisors get (the objective and the segment's human input, marked as evidence) followed by the Markdown prompt. Its instructions have it refuse any question that needs explicit user authorization, credentials or a host change outside the goal, and tell the agent to record a blocker and continue with other work.
 
 ## The rule in an invoked skill
 
@@ -80,7 +105,7 @@ Validation runs before any judge or form, checks every question, and returns eve
 
 ## Readability check
 
-After validation and before the form, `index.ts#screen` reads `readability.judge` and, when it is on and a judge resolves, runs `src/readability.ts#readabilityGate`.
+For an ask bound for the user form, after validation and before the form, `index.ts#screen` reads `readability.judge` and, when it is on and a judge resolves, runs `src/readability.ts#readabilityGate`.
 
 - **One call per question.** Each question is judged alone, with its header, brief, options and tradeoffs as the form shows them. One state for the whole call made the scores follow the index: a question full of unexplained codes scored 0.91 inside its seven-question call and 0.05 alone.
 - **Sentences and terms, chosen by code.** Code splits the prose into sentences and picks the candidate terms (issue and section numbers, codes such as `F106` or `K6`, commit hashes, long numbers, upper-case abbreviations), because a model does not list them reliably. Each sentence is asked whether it says who or what acts, whether it mentions something only by a name or number, and whether it holds a word a reader of this section alone could not explain; each term whether an outside engineer would know it and whether the section says what it is.
@@ -98,14 +123,28 @@ After validation and before the form, `index.ts#screen` reads `readability.judge
 ## Files
 
 ```
-index.ts            plugin entry: registers ask, validates, runs the readability check, compiles the form, invokes the host ask; adds the rule to invoked skills; links the Tern plugin
+index.ts            plugin entry: registers ask, validates, routes it to the solver, the subagent or the user form, runs the readability check, compiles the form,
+                    invokes the host ask; adds the rule to invoked skills; links the Tern plugin
 src/schema.ts       wire and internal zod shapes, entry map, per-question validation
 src/brief.ts        evidence: file windows read up to their last line against the working directory, quoted text as lines
 src/demo.ts         demos: a file classed as a picture or a file:// link against the working directory, frames as given
 src/form.ts         the batch compiled into one HTML form for the host ask
 src/result.ts       the host result with the model's answer text and labels, and rejected results
 src/render.ts       the transcript card in omp's classic terminal: head row, questions, answers, option notes, timeout notice; nothing in Tern's view
-src/settings.ts     the readability.judge plugin setting
+src/settings.ts     the plugin settings (afk.askPolicy, afk.solverUrl, afk.solverToken, readability.judge) and the solver token sources
+src/afk-route.ts    who answers an ask: forced solver, configured solver, subagent, away policy or user form
+src/afk-forced.ts   the --afk-solver flag, its health check at session start and the refusal to start
+src/afk-solver.ts   the HTTP v1 solver client: health, asks as JSON, event stream or 202, polling, cancel
+src/afk-prompt.ts   evidence and demos read for an ask, and the batch written as self-contained Markdown
+src/afk-subagent.ts the implicit read-only subagent that answers an /afk ask in plain language
+src/read-only-agent.ts the read-only subagent runner shared by the subagent and the proxy advisors
+src/afk-goal.ts     the /afk command, its goal segment, recorded decisions and the end report
+src/afk-proxy.ts    the proxy policy: two advisors over up to three rounds, then the arbiter
+src/afk-advisor.ts  the discuss:steady and discuss:divergent advisor roles and their report check
+src/afk-arbiter.ts  the tool-free arbiter that rules between disagreeing advisors
+src/afk-report.ts   the advisor report schema and its evidence check
+src/afk-intent.ts   the AFK intent: objective and the segment's human input
+src/afk-workspace.ts the workspace limit on read, grep and glob paths
 src/readability.ts  the readability check: per-question dialog, sentences and terms, the yes/no questions, the rejecting rule, rejection text, deadline
 src/skill-prompt.ts the rule appended to a user-invoked skill prompt on its way to the model
 src/tern-setup.ts   links and reloads the package's Tern plugin when omp loads the extension
@@ -117,5 +156,7 @@ omomp-shared/i18n.ts UI labels: live OMOMP_LANG, live LC_* / LANG; protocol fiel
 omomp-shared/tern-plugin.ts the tern plugin CLI (find, dir, list, link, reload) and manifest reader (copy of shared src/tern-plugin.ts)
 eval/               the readability judge over labelled recorded asks (bun run eval:readability)
 test/               validation, evidence windows and quoted text, demos and the compiled form read back through the host's form parser,
-                    the result text, the transcript card's node tree in both views, the skill rule, the readability check and its setting (bun test)
+                    the result text, the transcript card's node tree in both views, the skill rule, the readability check and its setting,
+                    the AFK settings and token sources, the route choice, the --afk-solver start, the solver protocol against a local HTTP
+                    server, the Markdown prompt, the advisor report check (bun test)
 ```
