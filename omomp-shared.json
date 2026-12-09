@@ -1,1 +1,4 @@
-{ "directory": "omomp-shared", "files": ["biome.base.json", "i18n.ts", "internal-url.ts", "tern-plugin.ts", "tool-entry.ts"] }
+{
+	"directory": "omomp-shared",
+	"files": ["biome.base.json", "host-probe.ts", "i18n.ts", "internal-url.ts", "tern-plugin.ts", "tool-entry.ts"]
+}
