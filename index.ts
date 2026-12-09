@@ -29,6 +29,7 @@ import { ensureTernPlugin, ternNotice } from "./src/tern-setup.ts";
 
 export interface AskBackends extends Discussion {
 	judge(ctx: ExtensionContext): NoulJudge | undefined;
+	subagent(ctx: ExtensionContext, prompt: string, signal: AbortSignal | undefined): Promise<string>;
 }
 
 function sessionJudge(ctx: ExtensionContext): NoulJudge | undefined {
@@ -51,7 +52,7 @@ function sessionJudge(ctx: ExtensionContext): NoulJudge | undefined {
 	return chain.primaryModel() === undefined ? undefined : chain;
 }
 
-const SESSION_BACKENDS: AskBackends = { judge: sessionJudge, openAdvisor, openArbiter: sessionArbiter };
+const SESSION_BACKENDS: AskBackends = { judge: sessionJudge, openAdvisor, openArbiter: sessionArbiter, subagent: subagentAnswer };
 
 function screen(
 	backends: AskBackends,
@@ -115,6 +116,7 @@ async function solverAsk(
 }
 
 async function subagentAsk(
+	backends: AskBackends,
 	afk: AfkGoal,
 	ctx: ExtensionContext,
 	goal: string,
@@ -124,7 +126,7 @@ async function subagentAsk(
 	const prompt = await renderAskPrompt(await loadAskBundle(questions, ctx.cwd), { cwd: ctx.cwd, objective: afk.objective(ctx, goal) });
 	let answer: string;
 	try {
-		answer = await subagentAnswer(ctx, prompt, signal);
+		answer = await backends.subagent(ctx, prompt, signal);
 	} catch (error) {
 		signal?.throwIfAborted();
 		if (error instanceof ToolAbortError) throw error;
@@ -194,7 +196,7 @@ async function routeAsk(
 			return solverAsk(afk, ctx, route, askId, questions, signal, onUpdate);
 		case "subagent":
 			if (afk.active(ctx) !== route.goal) throw new ToolAbortError("AFK goal is no longer active");
-			return subagentAsk(afk, ctx, route.goal, questions, signal);
+			return subagentAsk(backends, afk, ctx, route.goal, questions, signal);
 		case "away":
 			return humanAsk(backends, afk, ctx, questions, route.away, signal, onUpdate);
 		case "human":
