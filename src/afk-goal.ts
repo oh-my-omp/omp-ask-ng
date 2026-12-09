@@ -6,7 +6,8 @@ import type { AskQuestion } from "./schema.ts";
 export interface AfkGoal {
 	active(ctx: ExtensionContext): string | undefined;
 	deferred(ctx: ExtensionContext, token: string, question: AskQuestion): boolean;
-	record(ctx: ExtensionContext, token: string, questions: readonly AskQuestion[], kind: "defer" | "proxy", summary: string): void;
+	objective(ctx: ExtensionContext, token: string): string | undefined;
+	record(ctx: ExtensionContext, token: string, questions: readonly AskQuestion[], kind: DecisionKind, summary: string): void;
 }
 
 const BEGIN = "omp-ask-ng:afk-begin";
@@ -19,7 +20,8 @@ const STATUSES = ["active", "paused", "budget-limited", "complete", "dropped"] a
 type GoalStatus = (typeof STATUSES)[number];
 
 type EndReason = "paused" | "budget-limited" | "completed" | "dropped" | "superseded";
-type DecisionKind = "defer" | "proxy";
+const DECISION_KINDS = ["defer", "proxy", "solver", "subagent"] as const;
+export type DecisionKind = (typeof DECISION_KINDS)[number];
 
 interface HostGoal {
 	readonly id: string;
@@ -132,14 +134,15 @@ function decisionOf(entry: SessionEntry): Decision | undefined {
 	if (data === undefined || typeof data.goalId !== "string" || typeof data.summary !== "string" || !Array.isArray(data.questions)) {
 		return undefined;
 	}
-	if (data.kind !== "defer" && data.kind !== "proxy") return undefined;
+	const kind = DECISION_KINDS.find((known) => known === data.kind);
+	if (kind === undefined) return undefined;
 	const questions: StoredQuestion[] = [];
 	for (const value of data.questions as readonly unknown[]) {
 		const question = storedQuestionOf(value);
 		if (question === undefined) return undefined;
 		questions.push(question);
 	}
-	return { goalId: data.goalId, kind: data.kind, summary: data.summary, questions };
+	return { goalId: data.goalId, kind, summary: data.summary, questions };
 }
 
 function reportedEndOf(entry: SessionEntry): string | undefined {
@@ -238,15 +241,34 @@ function questionLine(question: StoredQuestion): string {
 	return `- ${question.id}: ${question.question.replace(/\s+/g, " ").trim()} [${question.options.join(" | ")}]`;
 }
 
+function answeredHeading(kind: Exclude<DecisionKind, "defer">): string {
+	switch (kind) {
+		case "proxy":
+			return tr(
+				"Questions decided by advisor discussion (conclusions only, not user answers or user authorization):",
+				"由顾问讨论代答的问题（仅为讨论结论，不是用户回答，也不是用户授权）：",
+			);
+		case "solver":
+			return tr(
+				"Questions answered by the external AFK solver (its replies only, not user answers or user authorization):",
+				"由外部 AFK 求解器答复的问题（仅为其答复，不是用户回答，也不是用户授权）：",
+			);
+		case "subagent":
+			return tr(
+				"Questions answered by the read-only AFK subagent (its replies only, not user answers or user authorization):",
+				"由只读 AFK 子代理答复的问题（仅为其答复，不是用户回答，也不是用户授权）：",
+			);
+	}
+}
+
 function reportText(objective: string, reason: EndReason, decisions: readonly Decision[]): string {
 	const deferred = decisions.filter((decision) => decision.kind === "defer").flatMap((decision) => decision.questions);
-	const proxied = decisions.filter((decision) => decision.kind === "proxy");
 	const lines = [
 		tr(`AFK goal ended: ${reasonText(reason)}.`, `AFK 目标结束：${reasonText(reason)}。`),
 		tr(`Objective: ${objective}`, `目标：${objective}`),
 	];
-	if (deferred.length === 0 && proxied.length === 0) {
-		lines.push(tr("No question was postponed or decided by discussion during this segment.", "本段没有被延后或由讨论代答的问题。"));
+	if (decisions.length === 0) {
+		lines.push(tr("No question was postponed or answered in the user's absence during this segment.", "本段没有被延后或代为答复的问题。"));
 	}
 	if (deferred.length > 0) {
 		lines.push(
@@ -257,14 +279,11 @@ function reportText(objective: string, reason: EndReason, decisions: readonly De
 			...deferred.map(questionLine),
 		);
 	}
-	if (proxied.length > 0) {
-		lines.push(
-			tr(
-				"Questions decided by advisor discussion (conclusions only, not user answers or user authorization):",
-				"由顾问讨论代答的问题（仅为讨论结论，不是用户回答，也不是用户授权）：",
-			),
-		);
-		for (const decision of proxied) {
+	for (const kind of ["proxy", "solver", "subagent"] as const) {
+		const answered = decisions.filter((decision) => decision.kind === kind);
+		if (answered.length === 0) continue;
+		lines.push(answeredHeading(kind));
+		for (const decision of answered) {
 			lines.push(...decision.questions.map(questionLine), ...decision.summary.split("\n").map((line) => `  ${line}`));
 		}
 	}
@@ -374,8 +393,8 @@ export function installAfkGoal(pi: ExtensionAPI): AfkGoal {
 
 	pi.registerCommand("afk", {
 		description: tr(
-			"Start a goal whose ask questions are postponed or answered by advisor discussion",
-			"启动目标；期间的提问会被延后或由顾问讨论代答",
+			"Start a goal whose ask questions go to the AFK solver, a read-only subagent, a postponement or advisor discussion",
+			"启动目标；期间的提问交给 AFK 求解器、只读子代理、延后或顾问讨论",
 		),
 		handler: (args, ctx) => start(ctx, args),
 	});
@@ -416,6 +435,10 @@ export function installAfkGoal(pi: ExtensionAPI): AfkGoal {
 			return decisionsOf(live.branch, live.segment).some(
 				(decision) => decision.kind === "defer" && decision.questions.some((stored) => sameDecision(stored, question.id, labels)),
 			);
+		},
+		objective(ctx, token) {
+			const live = liveSegment(ctx);
+			return live === undefined || tokenOf(live.segment) !== token ? undefined : live.goal.objective;
 		},
 		record(ctx, token, questions, kind, summary) {
 			const live = liveSegment(ctx);

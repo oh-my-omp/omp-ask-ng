@@ -4,7 +4,7 @@ import { type JSX, type JSXNode, jsx, nativeRendering } from "@oh-my-pi/pi-tui";
 import { replaceTabs } from "@oh-my-pi/pi-tui/text/width";
 import { sanitizeText } from "@oh-my-pi/pi-utils";
 import { tr } from "../omomp-shared/i18n.ts";
-import type { AskDetails } from "./result.ts";
+import type { AfkSource, AskDetails } from "./result.ts";
 
 type Answer = AskToolDetails["answers"][number];
 type Note = NonNullable<AskToolDetails["notes"]>[number];
@@ -141,14 +141,26 @@ function body(result: AgentToolResult<AskToolDetails>, fold: Fold): JSXNode {
 	];
 }
 
+function afkLabel(source: AfkSource): string {
+	switch (source) {
+		case "defer":
+			return tr("AFK · Deferred", "AFK · 已延后");
+		case "proxy":
+			return tr("AFK · Advisor decision", "AFK · 顾问代答");
+		case "solver":
+			return tr("AFK · External solver", "AFK · 外部求解器");
+		case "subagent":
+			return tr("AFK · Read-only subagent", "AFK · 只读子代理");
+	}
+}
+
 export function renderAskResult(result: AgentToolResult<AskDetails>, fold: Fold, args?: unknown): JSXNode | undefined {
 	const details = result.details;
 	if (details && "afk" in details) {
-		const label = details.afk === "defer" ? tr("AFK · Deferred", "AFK · 已延后") : tr("AFK · Advisor decision", "AFK · 顾问代答");
 		const text = clean(result.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n"));
 		return node("section", {
 			children: [
-				node("text", { spans: [{ t: label, s: "accent" }] }),
+				node("text", { spans: [{ t: afkLabel(details.afk), s: result.isError === true ? "error" : "accent" }] }),
 				node("text", { spans: [{ t: text }], wrap: "word", ...folded(fold.expanded) }),
 			],
 		});

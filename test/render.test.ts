@@ -3,7 +3,7 @@ import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
 import type { AskToolDetails } from "@oh-my-pi/pi-coding-agent";
 import { resolveChildren, setNativeRenderingForTest, type UiKind, type UiNode } from "@oh-my-pi/pi-tui";
 import { renderAskResult } from "../src/render.ts";
-import { answeredResult, rejectedResult } from "../src/result.ts";
+import { answeredResult, automaticError, automaticResult, rejectedResult } from "../src/result.ts";
 import type { AskParamsWire, AskQuestion } from "../src/schema.ts";
 
 const retry: AskQuestion = {
