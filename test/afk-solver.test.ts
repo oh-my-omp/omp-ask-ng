@@ -215,8 +215,8 @@ describe("parseSolverUrl and solverLabel", () => {
 		]) {
 			const parsed = parseSolverUrl(raw);
 			expect(parsed.ok).toBe(false);
-			if (!parsed.ok) expect(parsed.error).not.toMatch(/hunter2|hunt\/er2|er2@/);
-			expect(shownSolverUrl(raw)).not.toMatch(/hunter2|hunt\/er2|er2@/);
+			if (!parsed.ok) expect(parsed.error).not.toMatch(/hunt|er2/);
+			expect(shownSolverUrl(raw)).not.toMatch(/hunt|er2/);
 		}
 	});
 

@@ -89,7 +89,7 @@ describe("the --afk-solver start check", () => {
 		]) {
 			const outcome = await checkForcedSolver(raw, [], { cwd });
 			expect(outcome.kind).toBe("failed");
-			expect(outcome.kind === "failed" ? outcome.message : "").not.toMatch(/hunter2|hunt\/er2|er2@/);
+			expect(outcome.kind === "failed" ? outcome.message : "").not.toMatch(/hunt|er2/);
 		}
 	});
 
