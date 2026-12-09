@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+### Added
+
+- Launch omp with `--afk-solver <url>` to send every ask of that process to an external HTTP solver, print mode and task subagents included. omp checks `GET /v1/health` before the first turn, and again after `/restart`, and exits with status 1 when the URL is missing, invalid or carries a user name or password, the token cannot be read (an unreadable or empty token file, or an `afk.solverToken` that is not a string), the solver is unreachable or answers with a non-2xx status, or its reply is not `{ "ok": true, "protocolVersion": 1 }`. The check's outcome, never the token, is visible to programs the agent runs in `OMP_ASK_NG_AFK_SOLVER`.
+- Set `afk.solverUrl` to send the asks of an `/afk` goal to an external HTTP solver. The solver token comes from `OMP_AFK_SOLVER_TOKEN`, the file named by `OMP_AFK_SOLVER_TOKEN_FILE` or `afk.solverToken`, and is sent only to the solver URL's own origin; when an event stream on another origin refuses the request without it, omp polls the solver instead.
+- The solver receives each ask as Markdown with the evidence read from disk and small pictures inlined, and may answer with JSON, an event stream with progress, or `202 Accepted` and a later result; an interrupted ask is cancelled on the solver.
+
+### Changed
+
+- `/afk` asks are now answered by a read-only subagent by default (`afk.askPolicy=subagent`). It reads the project before it replies in plain language and refuses questions that need your explicit authorization instead of opening a form. To keep the previous behavior, set `afk.askPolicy` to `defer`; `proxy` remains available too.
+- Solver and subagent asks skip the readability check and never fall back to a form; their replies are labeled by source, tell the agent to record each declined question as a blocker and continue, and are listed in the goal's end report.
+
 ## [0.5.1] - 2026-12-08
 
 ### Changed

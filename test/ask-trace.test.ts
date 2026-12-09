@@ -26,6 +26,8 @@ interface Script {
 	readonly judge?: "pass" | "reject";
 	readonly advise?: (side: Side, round: number) => Report | Promise<Report>;
 	readonly rule?: (attempt: number, prompt: string) => string | Promise<string>;
+	readonly answer?: (prompt: string) => string | Promise<string>;
+	readonly onJudge?: () => void;
 }
 
 interface Call {
@@ -37,6 +39,7 @@ interface Trace {
 	readonly log: string[];
 	readonly calls: Call[];
 	readonly prompts: string[];
+	readonly subagentPrompts: string[];
 	readonly backends: AskBackends;
 }
 
@@ -67,12 +70,14 @@ function sideOf(role: AdvisorRole): Side {
 function traced(script: Script): Trace {
 	const log: string[] = [];
 	const prompts: string[] = [];
+	const subagentPrompts: string[] = [];
 	const judge = new TextJudge({
 		api: "trace",
 		provider: "trace",
 		model: "judge",
 		complete: async () => {
 			log.push("judge");
+			script.onJudge?.();
 			const jargon = script.judge === "reject" ? "yes" : "no";
 			return { text: ["actor: yes", "unshown: no", `jargon: ${jargon}`, "known: yes", "said: yes"].join("\n") };
 		},
@@ -111,8 +116,15 @@ function traced(script: Script): Trace {
 				},
 			};
 		},
+		subagent: async (_ctx, prompt) => {
+			log.push("subagent");
+			subagentPrompts.push(prompt);
+			const answer = script.answer;
+			if (answer === undefined) throw new Error("this scenario has no subagent");
+			return answer(prompt);
+		},
 	};
-	return { log, calls: [], prompts, backends };
+	return { log, calls: [], prompts, subagentPrompts, backends };
 }
 
 async function start(script: Script, settings: Settings, probes: readonly ExtensionFactory[] = []) {
@@ -493,6 +505,21 @@ describe("retries", () => {
 		expect(cleanTrace(session, trace)).toEqual(CLEAN);
 	});
 
+	it("throws the abort instead of deferring when the ask is aborted while the readability judge passes it", async () => {
+		const controller = new AbortController();
+		const { session, trace } = await start(
+			{ judge: "pass", onJudge: () => controller.abort(new Error("aborted during the readability check")) },
+			{ "afk.askPolicy": "defer", "readability.judge": true },
+		);
+		await session.command("afk", OBJECTIVE);
+		const outcome = await call(session, trace, asking("cache"), { signal: controller.signal });
+
+		expect(thrown(outcome)).toBe("aborted during the readability check");
+		expect(session.customEntries(DECISION)).toEqual([]);
+		expect(session.forms).toEqual([]);
+		expect(cleanTrace(session, trace)).toEqual(CLEAN);
+	});
+
 	it("opens the form for a deferred question asked again and defers only the new ones", async () => {
 		const { session, trace } = await start({}, DEFER);
 		await session.command("afk", OBJECTIVE);
@@ -606,6 +633,55 @@ describe("advisor discussion and arbitration", () => {
 		expect(session.customEntries(DECISION)).toEqual([]);
 		expect(cleanTrace(session, trace)).toEqual(CLEAN);
 		divergent.release();
+	});
+});
+
+describe("read-only subagent route", () => {
+	const reply = "cache: Keep it. The quarterly report reads the current setting.";
+
+	it("answers an /afk ask with the subagent by default, without the readability check or a form, and lists it in the end report", async () => {
+		const { session, trace } = await start({ judge: "reject", answer: () => reply }, { "readability.judge": true });
+		await session.command("afk", OBJECTIVE);
+		const outcome = await call(session, trace, asking("cache"));
+
+		expect(outcome.kind === "result" ? outcome.result.details : undefined).toEqual({ afk: "subagent" });
+		expect(textOf(outcome)).toStartWith("AFK read-only subagent reply. The user did not answer;");
+		expect(textOf(outcome)).toEndWith(`\n\n${reply}`);
+		expect(trace.log).toEqual(["subagent"]);
+		expect(trace.subagentPrompts[0]).toContain(question("cache").question);
+		expect(trace.subagentPrompts[0]).toContain(question("cache").brief.where);
+		expect(session.forms).toEqual([]);
+		const [decision] = session.customEntries(DECISION);
+		expect(decision?.type === "custom" ? decision.data : undefined).toEqual({
+			goalId: goalIdIn(session),
+			kind: "subagent",
+			summary: reply,
+			questions: [{ id: "cache", question: question("cache").question, options: ["Keep it", "Change it"] }],
+		});
+		await session.complete();
+		expect(session.notices.at(-1)?.text).toContain(`Questions answered by the read-only AFK subagent`);
+		expect(session.notices.at(-1)?.text).toContain(reply);
+		expect(cleanTrace(session, trace)).toEqual(CLEAN);
+	});
+
+	it("returns an error result and opens no form when the subagent fails", async () => {
+		const { session, trace } = await start(
+			{
+				answer: () => {
+					throw new Error("the subagent model is unavailable");
+				},
+			},
+			{ "readability.judge": false },
+		);
+		await session.command("afk", OBJECTIVE);
+		const outcome = await call(session, trace, asking("cache"));
+
+		expect(outcome.kind === "result" ? outcome.result.isError : outcome).toBe(true);
+		expect(textOf(outcome)).toStartWith("The read-only AFK subagent failed.");
+		expect(textOf(outcome)).toContain("Reason: the subagent model is unavailable");
+		expect(session.forms).toEqual([]);
+		expect(session.customEntries(DECISION)).toEqual([]);
+		expect(cleanTrace(session, trace)).toEqual(CLEAN);
 	});
 });
 
