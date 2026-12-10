@@ -51,7 +51,7 @@ export function answeredResult(
 		...answer,
 		answer: labels.get(answer.name)?.get(answer.answer) ?? answer.answer,
 	}));
-	const mappedNotes = result.details.notes?.map((note) => ({ ...note, option: note.value }));
+	const mappedNotes = result.details.notes?.map((note) => ({ ...note, option: typeof note.value === "string" ? note.value : note.option }));
 	const details: AskToolDetails = { ...result.details, answers, ...(mappedNotes === undefined ? {} : { notes: mappedNotes }) };
 	const byName = new Map(answers.map((answer) => [answer.name, answer.answer]));
 	const blank = details.timedOut === true ? TIMED_OUT : NO_ANSWER;

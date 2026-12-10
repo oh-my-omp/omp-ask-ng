@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { TextJudge } from "@oh-my-pi/pi-ai";
+import { goalFromModeData } from "@oh-my-pi/pi-coding-agent";
 import type { ExtensionAPI, ExtensionFactory } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
-import { goalFromModeData } from "@oh-my-pi/pi-coding-agent/goals/state";
 import type { SessionEntry } from "@oh-my-pi/pi-coding-agent/session/session-entries";
 import type { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import { type AskBackends, installAsk } from "../index.ts";
@@ -206,8 +206,9 @@ function hostGoalText(entry: SessionEntry | undefined): string {
 
 function decisionViolations(journal: Journal): string[] {
 	return journal.getEntries().flatMap((entry) => {
+		if (entry.type !== "custom" || entry.customType !== DECISION) return [];
 		const goalId = goalIdOf(entry, DECISION);
-		if (goalId === undefined) return [];
+		if (goalId === undefined) return [`${entry.id}: decision without a goal id`];
 		const ancestry = journal.getBranch(entry.id).slice(0, -1);
 		const begin = ancestry.findLastIndex((earlier) => goalIdOf(earlier, BEGIN) === goalId);
 		if (begin < 0) return [`${entry.id}: decision for goal ${goalId} has no begin marker on its branch`];
@@ -224,8 +225,9 @@ function decisionViolations(journal: Journal): string[] {
 
 function endViolations(journal: Journal): string[] {
 	return journal.getEntries().flatMap((entry) => {
+		if (entry.type !== "custom" || entry.customType !== END) return [];
 		const goalId = goalIdOf(entry, END);
-		if (goalId === undefined) return [];
+		if (goalId === undefined) return [`${entry.id}: end without a goal id`];
 		const earlier = journal
 			.getBranch(entry.id)
 			.slice(0, -1)
@@ -308,6 +310,13 @@ function probe(): { readonly factory: ExtensionFactory; readonly pi: () => Exten
 			return captured;
 		},
 	};
+}
+
+function hostGoalIn(session: HostSession) {
+	const host = session.sm.getBranch().findLast((entry) => entry.type === "mode_change");
+	const goal = host?.type === "mode_change" && host.mode === "goal" ? goalFromModeData(host.data) : undefined;
+	if (goal === undefined) throw new Error("no host goal on the branch");
+	return goal;
 }
 
 function forgedDecision(goalId: string) {
@@ -741,5 +750,94 @@ describe("oracle counterexamples", () => {
 		expect(abortedWrites(trace.calls)).toEqual([`call 1 appended decision ${forged} and then threw`]);
 		expect(decisionViolations(session.sm)).toEqual([]);
 		turn.release();
+	});
+
+	it("the decision oracle reports a decision a probe writes for another goal or on a branch without the goal's begin marker", async () => {
+		const tamper = probe();
+		const { session, trace } = await start({}, DEFER, [tamper.factory]);
+		session.sm.appendMessage({ role: "user", content: "Before the goal", attribution: "user", timestamp: Date.now() });
+		const beforeGoal = session.sm.getLeafId() ?? "";
+		await session.command("afk", OBJECTIVE);
+		await call(session, trace, asking("cache"));
+		const goalId = goalIdIn(session);
+		expect(decisionViolations(session.sm)).toEqual([]);
+
+		tamper.pi().appendEntry(DECISION, forgedDecision("never-begun"));
+		const foreign = session.sm.getLeafId();
+		await session.branch(beforeGoal);
+		tamper.pi().appendEntry(DECISION, forgedDecision(goalId));
+		const offBranch = session.sm.getLeafId();
+
+		expect(decisionViolations(session.sm)).toEqual([
+			`${foreign}: decision for goal never-begun has no begin marker on its branch`,
+			`${offBranch}: decision for goal ${goalId} has no begin marker on its branch`,
+		]);
+	});
+
+	it("the decision oracle reports a decision written after the host journal left the goal without an end marker", async () => {
+		const departures: readonly { readonly host: (goalId: string) => string; readonly leave: (session: HostSession) => void }[] = [
+			{
+				host: (goalId) => `${goalId} (paused)`,
+				leave: (session) => session.sm.appendModeChange("goal", { goal: { ...hostGoalIn(session), status: "paused" } }),
+			},
+			{ host: () => "in mode none", leave: (session) => session.sm.appendModeChange("none") },
+		];
+		for (const { host, leave } of departures) {
+			const tamper = probe();
+			const { session, trace } = await start({}, DEFER, [tamper.factory]);
+			await session.command("afk", OBJECTIVE);
+			await call(session, trace, asking("cache"));
+			const goalId = goalIdIn(session);
+			leave(session);
+			tamper.pi().appendEntry(DECISION, forgedDecision(goalId));
+			const forged = session.sm.getLeafId();
+
+			expect({ ends: session.customEntries(END), violations: decisionViolations(session.sm) }).toEqual({
+				ends: [],
+				violations: [`${forged}: decision for goal ${goalId} while the host goal is ${host(goalId)}`],
+			});
+		}
+	});
+
+	it("the end oracle reports a second end marker a probe writes for a goal that already ended", async () => {
+		const tamper = probe();
+		const { session, trace } = await start({}, DEFER, [tamper.factory]);
+		await session.command("afk", OBJECTIVE);
+		await call(session, trace, asking("cache"));
+		await session.pause();
+		const goalId = goalIdIn(session);
+		const [end] = session.customEntries(END);
+		expect(endViolations(session.sm)).toEqual([]);
+
+		tamper.pi().appendEntry(END, { goalId, reason: "paused", report: "forged" });
+		const forged = session.sm.getLeafId();
+
+		expect(endViolations(session.sm)).toEqual([`${forged}: second end for goal ${goalId} after ${end?.id}`]);
+		expect(decisionViolations(session.sm)).toEqual([]);
+	});
+
+	it("the decision and end oracles report markers whose goal id a probe corrupted", async () => {
+		const tamper = probe();
+		const { session, trace } = await start({}, DEFER, [tamper.factory]);
+		await session.command("afk", OBJECTIVE);
+		await call(session, trace, asking("cache"));
+		tamper.pi().appendEntry(DECISION, { ...forgedDecision(goalIdIn(session)), goalId: 7 });
+		const decision = session.sm.getLeafId();
+		tamper.pi().appendEntry(END, { reason: "paused", report: "forged" });
+		const end = session.sm.getLeafId();
+
+		expect(decisionViolations(session.sm)).toEqual([`${decision}: decision without a goal id`]);
+		expect(endViolations(session.sm)).toEqual([`${end}: end without a goal id`]);
+	});
+
+	it("the advisor oracle reports an advisor a probe opens and never closes", async () => {
+		const { session, trace } = await start({ advise: () => decisions(["cache", "Keep it"]) }, PROXY);
+		await session.command("afk", OBJECTIVE);
+		await call(session, trace, asking("cache"));
+		expect(advisorLeaks(trace.log)).toEqual([]);
+
+		await trace.backends.openAdvisor(session.context(), "discuss:steady", [], new AbortController().signal);
+
+		expect(advisorLeaks(trace.log)).toEqual(["steady: opened 2, closed 1"]);
 	});
 });

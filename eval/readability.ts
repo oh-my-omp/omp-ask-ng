@@ -1,9 +1,9 @@
 import { parseArgs } from "node:util";
 import { z } from "@oh-my-pi/omptype/zod";
+import { discoverAuthStorage, loadCliExtensionProviders } from "@oh-my-pi/pi-coding-agent";
 import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import { resolveJudge, sharedJudgmentCache } from "@oh-my-pi/pi-coding-agent/judgment";
-import { discoverAuthStorage, loadCliExtensionProviders } from "@oh-my-pi/pi-coding-agent/sdk";
 import { type Finding, judgeReadability, unreadableQuestions } from "../src/readability.ts";
 import { type AskQuestion, parseParams, questionParamSchema } from "../src/schema.ts";
 

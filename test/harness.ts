@@ -4,7 +4,7 @@ import path from "node:path";
 import { Type } from "@oh-my-pi/omptype/typebox";
 import type { AgentTool, AgentToolContext, AgentToolResult, ToolCallContext } from "@oh-my-pi/pi-agent-core";
 import type { ToolResultMessage } from "@oh-my-pi/pi-ai";
-import type { AskToolDetails } from "@oh-my-pi/pi-coding-agent";
+import { type AskToolDetails, type GoalModeState, GoalRuntime, goalFromModeData } from "@oh-my-pi/pi-coding-agent";
 import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
 import { ExtensionRuntime, loadExtensionFromFactory } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
 import { createNoOpUIContext } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/noop-ui-context";
@@ -20,8 +20,6 @@ import type {
 	SessionModeState,
 } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
 import { wrapRegisteredTool } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/wrapper";
-import { GoalRuntime } from "@oh-my-pi/pi-coding-agent/goals/runtime";
-import { type GoalModeState, goalFromModeData } from "@oh-my-pi/pi-coding-agent/goals/state";
 import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
 import type { SessionEntry } from "@oh-my-pi/pi-coding-agent/session/session-entries";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";

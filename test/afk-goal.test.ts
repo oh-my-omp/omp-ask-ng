@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
-import { goalFromModeData } from "@oh-my-pi/pi-coding-agent/goals/state";
+import { goalFromModeData } from "@oh-my-pi/pi-coding-agent";
 import type { SessionEntry } from "@oh-my-pi/pi-coding-agent/session/session-entries";
 import { type AfkGoal, installAfkGoal } from "../src/afk-goal.ts";
 import type { AskQuestion } from "../src/schema.ts";
