@@ -1,71 +1,17 @@
-import { afterEach, describe, expect, it } from "bun:test";
-import { z } from "@oh-my-pi/omptype/zod";
-import { loadTernFake, luauLiteral, type TernFake } from "./tern-fake.ts";
-import { readTernManifest, ternSource } from "./tern-plugin-files.ts";
+import { describe, expect, it } from "bun:test";
+import { type DrawnBlock, definedBlocks, drawDemoBlock } from "./tern-demo-block.ts";
+import { readTernManifest } from "./tern-plugin-files.ts";
 
-const spanSchema = z.object({ t: z.string(), s: z.string().optional() });
-
-const blockSchema = z.object({
-	view: z.object({
-		main: z.object({
-			k: z.literal("col"),
-			c: z.array(
-				z.object({
-					k: z.literal("card"),
-					p: z.object({ head: z.array(spanSchema), role: z.string() }),
-					c: z.array(
-						z.union([
-							z.object({ k: z.literal("text"), p: z.object({ spans: z.array(spanSchema) }) }),
-							z.object({ k: z.literal("media"), p: z.object({ path: z.string() }) }),
-						]),
-					),
-				}),
-			),
-		}),
-	}),
-	title: z.string(),
-});
-
-interface DrawnDemo {
-	readonly role: string;
-	readonly head: readonly { readonly t: string; readonly s?: string }[];
-	readonly parts: readonly ({ readonly caption: readonly { readonly t: string; readonly s?: string }[] } | { readonly media: string })[];
-}
-
-const opened: TernFake[] = [];
-
-afterEach(() => {
-	for (const fake of opened.splice(0)) fake.destroy();
-});
-
-async function hostHalf(): Promise<TernFake> {
-	const manifest = await readTernManifest();
-	const fake = await loadTernFake([{ name: manifest.host, source: await ternSource(manifest.host) }]);
-	opened.push(fake);
-	return fake;
-}
-
-async function openDemoBlock(args: readonly string[]): Promise<{ readonly demos: readonly DrawnDemo[]; readonly title: string }> {
-	const manifest = await readTernManifest();
-	const [block] = manifest.blocks;
+async function openDemoBlock(args: readonly string[]): Promise<DrawnBlock> {
+	const [block] = (await readTernManifest()).blocks;
 	if (block === undefined) throw new Error("the manifest declares no block");
-	const fake = await hostHalf();
-	const drawn = blockSchema.parse(await fake.json(`fake.block(${luauLiteral(block.id)}, ${luauLiteral(args)})`));
-	return {
-		title: drawn.title,
-		demos: drawn.view.main.c.map((card) => ({
-			role: card.p.role,
-			head: card.p.head,
-			parts: card.c.map((part) => (part.k === "media" ? { media: part.p.path } : { caption: part.p.spans })),
-		})),
-	};
+	return drawDemoBlock(block.id, args);
 }
 
 describe("the demo block of the host half", () => {
 	it("is the one block the manifest declares", async () => {
 		const manifest = await readTernManifest();
-		const fake = await hostHalf();
-		expect(await fake.json("fake.defined()")).toEqual(manifest.blocks.map((block) => block.id));
+		expect(await definedBlocks()).toEqual(manifest.blocks.map((block) => block.id));
 	});
 
 	it("draws one card per demo in the form's order, headed by its label, with the caption over the file's media", async () => {
