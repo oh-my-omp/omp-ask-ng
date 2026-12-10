@@ -11,6 +11,7 @@ import { createNoOpUIContext } from "@oh-my-pi/pi-coding-agent/extensibility/ext
 import { ExtensionRunner } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/runner";
 import type {
 	ExtensionActions,
+	ExtensionAgentIdentity,
 	ExtensionContext,
 	ExtensionContextActions,
 	ExtensionFactory,
@@ -114,7 +115,11 @@ export async function scratchDir(prefix: string): Promise<string> {
 	return realpath(await mkdtemp(path.join(tmpdir(), prefix)));
 }
 
-export async function openSession(extensions: readonly ExtensionFactory[], settings: Settings = {}): Promise<HostSession> {
+export async function openSession(
+	extensions: readonly ExtensionFactory[],
+	settings: Settings = {},
+	agent?: ExtensionAgentIdentity,
+): Promise<HostSession> {
 	const cwd = await scratchDir("omp-ask-ng-host-");
 	await mkdir(path.join(cwd, ".omp"));
 	await writeFile(path.join(cwd, ".omp/plugin-overrides.json"), JSON.stringify({ settings: { [PLUGIN]: settings } }));
@@ -138,7 +143,7 @@ export async function openSession(extensions: readonly ExtensionFactory[], setti
 			loadExtensionFromFactory(factory, cwd, new EventBus(), runtime, index === 0 ? PLUGIN : `probe-${index}`),
 		),
 	);
-	const runner = new ExtensionRunner(loaded, runtime, cwd, sm, registry);
+	const runner = new ExtensionRunner(loaded, runtime, cwd, sm, registry, undefined, undefined, undefined, undefined, agent);
 	runner.onError((error) => {
 		errors.push(`${error.event}: ${error.error}`);
 	});
