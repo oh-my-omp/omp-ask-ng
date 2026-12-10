@@ -74,7 +74,9 @@
 		"@oh-my-pi/pi-coding-agent": "latest",
 		"@oh-my-pi/pi-tui": "latest",
 		"@oh-my-pi/pi-utils": "latest",
+		"@oh-my-pi/pi-wire": "latest",
 		"@types/bun": "latest",
+		"luau-web": "latest",
 		"typescript": "latest"
 	}
 }
