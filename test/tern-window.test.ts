@@ -7,6 +7,7 @@ import { compileForm } from "../src/form.ts";
 import { type AskParamsWire, parseParams } from "../src/schema.ts";
 import { askPage, nativeAskSurface, type WireDocument } from "./ask-form-wire.ts";
 import { question } from "./harness.ts";
+import { definedBlocks, drawDemoBlock } from "./tern-demo-block.ts";
 import { loadTernFake, luauLiteral, type TernFake } from "./tern-fake.ts";
 import { readTernManifest, ternSource } from "./tern-plugin-files.ts";
 
@@ -263,6 +264,33 @@ describe("the window half when the window starts", () => {
 		await fake.run(`fake.setAgents({ { pane = ${AGENT}, state = "waiting_input" }, { pane = 8, state = "working" } })`);
 		await emit(fake, "window_start");
 		expect(await calls(fake)).toEqual([{ closed: 50 }, { opened: cacheDemos(), pane: expect.any(Number), beside: AGENT }]);
+	});
+});
+
+describe("the demo block the window half opens", () => {
+	it("is a block the host half defines, and draws each file demo of the ask as that file's media under the label the form gave it", async () => {
+		const manifest = await readTernManifest();
+		const fake = await windowHalf();
+		await fake.run(`fake.setPane({ pane = ${AGENT}, kind = "agent", title = "omp" })`);
+		await show(fake, AGENT, screens.cache);
+		await emit(fake, "agent_state", { pane: AGENT, new: "waiting_input" });
+		const [call, ...rest] = callsSchema.parse(await fake.json("fake.takeLog()"));
+		expect(rest).toEqual([]);
+		if (call?.op !== "new_block") throw new Error(`the window opened no block: ${JSON.stringify(call)}`);
+		const [plugin, block, ...extra] = call.kind.split(".");
+		expect({ plugin, extra }).toEqual({ plugin: manifest.id, extra: [] });
+		expect(await definedBlocks()).toContain(block ?? "");
+		expect(await drawDemoBlock(block ?? "", call.args)).toEqual({
+			title: "Demo · Keep it: demo",
+			demos: [
+				{
+					role: "omp-ask-ng.demo.0",
+					head: [{ t: "Demo", s: "strong" }],
+					parts: [{ caption: [{ t: "the cold start — before the cache", s: "muted" }] }, { media: clip(COLD_START) }],
+				},
+				{ role: "omp-ask-ng.demo.1", head: [{ t: "Keep it: demo", s: "strong" }], parts: [{ media: clip("keep.mov") }] },
+			],
+		});
 	});
 });
 
