@@ -382,4 +382,20 @@ fake = {
 	defined = function()
 		return encode(sortedKeys(blocks))
 	end,
+	api = function()
+		local names = {}
+		local function walk(prefix, t)
+			for key, value in t do
+				if type(value) == "function" then
+					table.insert(names, prefix .. key)
+				elseif type(value) == "table" then
+					walk(prefix .. key .. ".", value)
+				end
+			end
+		end
+		walk("cx.", cx)
+		walk("tern.", tern)
+		table.sort(names)
+		return encode(names)
+	end,
 }
