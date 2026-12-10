@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed ask answer notes mapping to a non-string note value
+
 ## [0.6.0] - 2026-12-10
 
 ### Added
