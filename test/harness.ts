@@ -79,6 +79,7 @@ const INACTIVE: SessionModeState = {
 	vibe: { status: "inactive" },
 	goal: { status: "inactive" },
 	loop: { status: "inactive" },
+	precise: { status: "inactive" },
 };
 
 function modeState(state: GoalModeState | undefined): SessionModeState {
