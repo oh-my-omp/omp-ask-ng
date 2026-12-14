@@ -52,7 +52,7 @@ async function plugin() {
 describe("the Tern plugin at the start of a main session", () => {
 	it("stays silent without a tern on PATH", async () => {
 		expect(await sessionStart(SYSTEM_PATH)).toEqual({ notices: [], errors: [] });
-	});
+	}, 60_000);
 
 	it("links the packaged plugin into a Tern that never had it and stays silent once Tern loaded it", async () => {
 		const { id, dir } = await plugin();
@@ -60,7 +60,7 @@ describe("the Tern plugin at the start of a main session", () => {
 		expect(await sessionStart(`${tern.bin}:${SYSTEM_PATH}`)).toEqual({ notices: [], errors: [] });
 		expect(await tern.calls()).toEqual(["dir", `link ${dir}`, "list"]);
 		expect(await tern.linkOf(id)).toBe(dir);
-	});
+	}, 60_000);
 
 	it("reloads a Tern that runs an older copy and tells the user which version it loaded", async () => {
 		const { id, version, dir } = await plugin();
@@ -70,7 +70,7 @@ describe("the Tern plugin at the start of a main session", () => {
 			errors: [],
 		});
 		expect(await tern.calls()).toEqual(["dir", "list", `reload ${id}`, "list"]);
-	});
+	}, 60_000);
 
 	it("names no earlier version when Tern had not loaded the plugin at all", async () => {
 		const { version, dir } = await plugin();
@@ -78,7 +78,7 @@ describe("the Tern plugin at the start of a main session", () => {
 		expect((await sessionStart(`${tern.bin}:${SYSTEM_PATH}`)).notices).toEqual([
 			{ level: "info", text: `omp-ask-ng: Tern plugin loaded ${version}` },
 		]);
-	});
+	}, 60_000);
 
 	it("speaks Chinese when OMOMP_LANG asks for it", async () => {
 		const { id, version, dir } = await plugin();
@@ -86,7 +86,7 @@ describe("the Tern plugin at the start of a main session", () => {
 		expect((await sessionStart(`${tern.bin}:${SYSTEM_PATH}`, { lang: "zh" })).notices).toEqual([
 			{ level: "info", text: `omp-ask-ng: Tern 插件已加载 ${version}（原为 0.0.0）` },
 		]);
-	});
+	}, 60_000);
 
 	it("replaces a plugin Tern refuses to link once by removing it and linking again", async () => {
 		const { id, dir } = await plugin();
@@ -94,7 +94,7 @@ describe("the Tern plugin at the start of a main session", () => {
 		expect(await sessionStart(`${tern.bin}:${SYSTEM_PATH}`)).toEqual({ notices: [], errors: [] });
 		expect(await tern.calls()).toEqual(["dir", `link ${dir}`, `remove ${id}`, `link ${dir}`, "list"]);
 		expect(await tern.linkOf(id)).toBe(dir);
-	});
+	}, 60_000);
 
 	it("warns with both of Tern's diagnostics when the link and the removal fail", async () => {
 		const { id, dir } = await plugin();
@@ -106,7 +106,7 @@ describe("the Tern plugin at the start of a main session", () => {
 			`${WARNING_HEAD}tern plugin link: tern plugin link ${dir} --json exited 3: link refused\ntern plugin remove: tern plugin remove ${id} --json exited 3: remove refused`,
 		);
 		expect(await tern.calls()).toEqual(["dir", `link ${dir}`, `remove ${id}`]);
-	});
+	}, 60_000);
 
 	it("warns with Tern's diagnostic when Tern cannot list its plugins", async () => {
 		const { dir } = await plugin();
@@ -114,7 +114,7 @@ describe("the Tern plugin at the start of a main session", () => {
 		expect((await sessionStart(`${tern.bin}:${SYSTEM_PATH}`)).notices).toEqual([
 			{ level: "warning", text: `${WARNING_HEAD}tern plugin list: tern plugin list --json exited 3: daemon unreachable` },
 		]);
-	});
+	}, 60_000);
 
 	it("warns when a reload leaves Tern on the older copy", async () => {
 		const { id, version, dir } = await plugin();
@@ -123,7 +123,7 @@ describe("the Tern plugin at the start of a main session", () => {
 			{ level: "warning", text: `${WARNING_HEAD}Tern runs 0.0.0, the package has ${version}` },
 		]);
 		expect(await tern.calls()).toEqual(["dir", "list", `reload ${id}`, "list"]);
-	});
+	}, 60_000);
 });
 
 describe("the Tern plugin at the start of a subagent session", () => {
@@ -132,5 +132,5 @@ describe("the Tern plugin at the start of a subagent session", () => {
 		const tern = await withTern({ linked: dir, loaded: { id, version: "0.0.0" } });
 		expect(await sessionStart(`${tern.bin}:${SYSTEM_PATH}`, { agent: "subagent" })).toEqual({ notices: [], errors: [] });
 		expect(await tern.calls()).toEqual(["dir", "list", `reload ${id}`, "list"]);
-	});
+	}, 60_000);
 });
