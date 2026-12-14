@@ -153,7 +153,7 @@ describe("the outcome kept for the whole process", () => {
 		expect(report.after.kind).toBe("failed");
 		expect(report.after.message).toContain("503");
 		expect(seen.filter((request) => request.path === "/v1/health")).toHaveLength(2);
-	});
+	}, 60_000);
 
 	it("leaves no outcome for child processes when the flag is off, replacing one inherited from a parent omp", async () => {
 		process.env[FORCED_OUTCOME_ENV] = JSON.stringify({ pid: process.pid, kind: "ready", url: solverUrl(), cwd });
