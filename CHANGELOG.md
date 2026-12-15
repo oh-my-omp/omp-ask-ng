@@ -4,6 +4,7 @@
 
 ### Changed
 
+- Updated the shared copy of `tool-entry.ts` to oh-my-omp/shared@cdfac9e.
 - Changed the ask tool's model-facing description to a short purpose statement followed by a generated topic index
 - Changed the help://ask/routing topic to explain form opening and AFK deferral or advisor decisions
 
