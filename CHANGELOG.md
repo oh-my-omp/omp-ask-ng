@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Changed the ask tool's model-facing description to a short purpose statement followed by a generated topic index
+- Changed the help://ask/routing topic to explain form opening and AFK deferral or advisor decisions
+
 ## [0.6.1] - 2026-12-11
 
 ### Fixed

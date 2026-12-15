@@ -1,9 +1,6 @@
 import { readFileSync } from "node:fs";
 import { registerToolTopics, type ToolTopicDoc, toDocTopics } from "../omomp-shared/internal-url.ts";
 
-export const DESCRIPTION =
-	"Ask for a decision with context, evidence and option tradeoffs. Opens a user form unless an AFK goal defers the question or returns an advisor decision. Read `help://ask/routing` before asking.";
-
 export function routingTopicBody(): string {
 	return readFileSync(new URL("./topics/routing.md", import.meta.url), "utf8");
 }
@@ -17,6 +14,13 @@ export const ASK_TOPICS: readonly ToolTopicDoc[] = [
 		body: routingTopicBody,
 	},
 ];
+
+export const DESCRIPTION = [
+	"Ask the user for a decision, with context, evidence and the tradeoff of each option.",
+	"",
+	"Topics — read the one a call needs before making it:",
+	...ASK_TOPICS.map((doc) => `- \`help://${doc.tool}/${doc.topic}\` — ${doc.when}`),
+].join("\n");
 
 export const docTopics: () => Readonly<Record<string, string>> = toDocTopics(ASK_TOPICS);
 
