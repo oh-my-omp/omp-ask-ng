@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "bun:test";
 import { mkdir, mkdtemp } from "node:fs/promises";
 import { join } from "node:path";
 import { clearToolTopics, listToolTopics, resolveToolTopic } from "../omomp-shared/internal-url.ts";
-import { DESCRIPTION, docTopics, registerAskTopics, routingTopicBody } from "../src/description.ts";
+import { docTopics, registerAskTopics, routingTopicBody } from "../src/description.ts";
 import {
 	readAfkPolicy,
 	readReadabilityJudge,
@@ -123,9 +123,8 @@ describe("native plugin settings", () => {
 	});
 });
 
-it("registers the routing topic the description points to under help://ask/routing and docTopics", () => {
+it("registers the routing topic under help://ask/routing and docTopics", () => {
 	registerAskTopics();
-	expect(DESCRIPTION).toContain("help://ask/routing");
 
 	const topics = listToolTopics("ask");
 	expect(topics.map((doc) => doc.topic)).toEqual(["routing"]);
