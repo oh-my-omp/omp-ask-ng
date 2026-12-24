@@ -1,4 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import { writeFile } from "node:fs/promises";
+import path from "node:path";
 import { TextJudge } from "@oh-my-pi/pi-ai";
 import { goalFromModeData } from "@oh-my-pi/pi-coding-agent";
 import type { ExtensionAPI, ExtensionFactory } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
@@ -27,7 +29,7 @@ interface Script {
 	readonly advise?: (side: Side, round: number) => Report | Promise<Report>;
 	readonly rule?: (attempt: number, prompt: string) => string | Promise<string>;
 	readonly answer?: (prompt: string) => string | Promise<string>;
-	readonly onJudge?: () => void;
+	readonly onJudge?: (stateText: string) => void;
 }
 
 interface Call {
@@ -75,11 +77,23 @@ function traced(script: Script): Trace {
 		api: "trace",
 		provider: "trace",
 		model: "judge",
-		complete: async () => {
+		complete: async (prompt) => {
 			log.push("judge");
-			script.onJudge?.();
+			script.onJudge?.(JSON.stringify(prompt));
 			const jargon = script.judge === "reject" ? "yes" : "no";
-			return { text: ["actor: yes", "unshown: no", `jargon: ${jargon}`, "known: yes", "said: yes"].join("\n") };
+			return {
+				text: [
+					"svo: yes",
+					"ungrounded: no",
+					"distorted: no",
+					"unshown: no",
+					`jargon: ${jargon}`,
+					"known: yes",
+					"said: yes",
+					"explained: yes",
+					"faithful: yes",
+				].join("\n"),
+			};
 		},
 	});
 	const backends: AskBackends = {
@@ -253,8 +267,17 @@ function readabilityRejected(outcome: AskOutcome): boolean {
 function retryViolations(calls: readonly Call[]): string[] {
 	return calls.flatMap((current, index) => {
 		const previous = calls[index - 1];
-		if (previous === undefined || !readabilityRejected(previous.outcome) || current.judged === 0) return [];
-		return [`call ${index + 1} re-judged the retry of a readability rejection ${current.judged} times`];
+		const earlier = calls[index - 2];
+		if (
+			earlier === undefined ||
+			previous === undefined ||
+			!readabilityRejected(earlier.outcome) ||
+			!readabilityRejected(previous.outcome) ||
+			current.judged === 0
+		) {
+			return [];
+		}
+		return [`call ${index + 1} re-judged the retry after two consecutive readability rejections ${current.judged} times`];
 	});
 }
 
@@ -500,17 +523,40 @@ describe("user steering", () => {
 });
 
 describe("retries", () => {
-	it("lets the retry of a readability rejection through without judging it again", async () => {
+	it("judges the first retry, lets the third attempt through after two consecutive rejections, and judges again after an answer", async () => {
 		const { session, trace } = await start({ judge: "reject" }, { "readability.judge": true });
-		const rejected = await call(session, trace, asking("cache"));
-		const retry = await call(session, trace, asking("cache"));
+		const first = await call(session, trace, asking("cache"));
+		const second = await call(session, trace, asking("cache"));
+		const third = await call(session, trace, asking("cache"));
 		const next = await call(session, trace, asking("cache"));
 
-		expect(readabilityRejected(rejected)).toBe(true);
-		expect(textOf(retry)).toBe("User answers:\ncache: Keep it");
+		expect(readabilityRejected(first)).toBe(true);
+		expect(readabilityRejected(second)).toBe(true);
+		expect(textOf(third)).toBe("User answers:\ncache: Keep it");
 		expect(readabilityRejected(next)).toBe(true);
-		expect(trace.calls.map((entry) => entry.judged > 0)).toEqual([true, false, true]);
+		expect(trace.calls.map((entry) => entry.judged > 0)).toEqual([true, true, false, true]);
 		expect(session.forms).toHaveLength(1);
+		expect(cleanTrace(session, trace)).toEqual(CLEAN);
+	});
+
+	it("loads file evidence from disk before running the judge so provenance checks see original lines", async () => {
+		const seenStates: string[] = [];
+		const { session, trace } = await start(
+			{ judge: "pass", onJudge: (stateText) => seenStates.push(stateText) },
+			{ "readability.judge": true },
+		);
+		await writeFile(path.join(session.cwd, "config.ts"), "export const CACHE_TTL_SECONDS = 60;\n");
+		const outcome = await call(session, trace, {
+			questions: [
+				{
+					...question("cache"),
+					evidence_files: [{ path: "config.ts", start: 1, end: 1, note: "The config module defines CACHE_TTL_SECONDS as 60." }],
+				},
+			],
+		});
+
+		expect(textOf(outcome)).toBe("User answers:\ncache: Keep it");
+		expect(seenStates.some((state) => state.includes("CACHE_TTL_SECONDS = 60"))).toBe(true);
 		expect(cleanTrace(session, trace)).toEqual(CLEAN);
 	});
 
@@ -648,15 +694,20 @@ describe("advisor discussion and arbitration", () => {
 describe("read-only subagent route", () => {
 	const reply = "cache: Keep it. The quarterly report reads the current setting.";
 
-	it("answers an /afk ask with the subagent by default, without the readability check or a form, and lists it in the end report", async () => {
+	it("runs the readability gate on /afk subagent asks, rejects twice without opening a form, and routes to the subagent once it passes or hits the retry cap", async () => {
 		const { session, trace } = await start({ judge: "reject", answer: () => reply }, { "readability.judge": true });
 		await session.command("afk", OBJECTIVE);
-		const outcome = await call(session, trace, asking("cache"));
+		const first = await call(session, trace, asking("cache"));
+		const second = await call(session, trace, asking("cache"));
+		const third = await call(session, trace, asking("cache"));
 
-		expect(outcome.kind === "result" ? outcome.result.details : undefined).toEqual({ afk: "subagent" });
-		expect(textOf(outcome)).toStartWith("AFK read-only subagent reply. The user did not answer;");
-		expect(textOf(outcome)).toEndWith(`\n\n${reply}`);
-		expect(trace.log).toEqual(["subagent"]);
+		expect(readabilityRejected(first)).toBe(true);
+		expect(readabilityRejected(second)).toBe(true);
+		expect(third.kind === "result" ? third.result.details : undefined).toEqual({ afk: "subagent" });
+		expect(textOf(third)).toStartWith("AFK read-only subagent reply. The user did not answer;");
+		expect(textOf(third)).toEndWith(`\n\n${reply}`);
+		expect(trace.calls.map((entry) => entry.judged > 0)).toEqual([true, true, false]);
+		expect(trace.subagentPrompts).toHaveLength(1);
 		expect(trace.subagentPrompts[0]).toContain(question("cache").question);
 		expect(trace.subagentPrompts[0]).toContain(question("cache").brief.where);
 		expect(session.forms).toEqual([]);
@@ -668,9 +719,41 @@ describe("read-only subagent route", () => {
 			questions: [{ id: "cache", question: question("cache").question, options: ["Keep it", "Change it"] }],
 		});
 		await session.complete();
-		expect(session.notices.at(-1)?.text).toContain(`Questions answered by the read-only AFK subagent`);
+		expect(session.notices.at(-1)?.text).toContain("Questions answered by the read-only AFK subagent");
 		expect(session.notices.at(-1)?.text).toContain(reply);
 		expect(cleanTrace(session, trace)).toEqual(CLEAN);
+	});
+
+	it("runs the readability gate on /afk solver asks before posting to the external HTTP solver", async () => {
+		let posts = 0;
+		const server = Bun.serve({
+			port: 0,
+			fetch: () => {
+				posts++;
+				return Response.json({ answer: "cache: Keep it." });
+			},
+		});
+		try {
+			const { session, trace } = await start({ judge: "reject" }, { "readability.judge": true });
+			await writeFile(
+				path.join(session.cwd, ".omp/plugin-overrides.json"),
+				JSON.stringify({ settings: { "omp-ask-ng": { "readability.judge": true, "afk.solverUrl": `http://127.0.0.1:${server.port}` } } }),
+			);
+			await session.command("afk", OBJECTIVE);
+			const first = await call(session, trace, asking("cache"));
+			const second = await call(session, trace, asking("cache"));
+			const third = await call(session, trace, asking("cache"));
+
+			expect(readabilityRejected(first)).toBe(true);
+			expect(readabilityRejected(second)).toBe(true);
+			expect(posts).toBe(1);
+			expect(third.kind === "result" ? third.result.details : undefined).toEqual({ afk: "solver" });
+			expect(textOf(third)).toContain("cache: Keep it.");
+			expect(session.forms).toEqual([]);
+			expect(cleanTrace(session, trace)).toEqual(CLEAN);
+		} finally {
+			await server.stop(true);
+		}
 	});
 
 	it("returns an error result and opens no form when the subagent fails", async () => {
@@ -709,8 +792,9 @@ describe("oracle counterexamples", () => {
 		expect(decisionViolations(session.sm)).toEqual([`${forged}: decision for goal ${goalId} after its end ${end?.id}`]);
 	});
 
-	it("the retry oracle reports a re-judged retry when history is rewritten to hide the rejection", async () => {
+	it("the retry oracle reports a re-judged retry when history is rewritten to hide the rejections", async () => {
 		const { session, trace } = await start({ judge: "reject" }, { "readability.judge": true });
+		await call(session, trace, asking("cache"));
 		await call(session, trace, asking("cache"));
 		session.sm.appendMessage({
 			role: "toolResult",
@@ -722,7 +806,9 @@ describe("oracle counterexamples", () => {
 		});
 		await call(session, trace, asking("cache"));
 
-		expect(retryViolations(trace.calls)).toEqual([`call 2 re-judged the retry of a readability rejection ${trace.calls[1]?.judged} times`]);
+		expect(retryViolations(trace.calls)).toEqual([
+			`call 3 re-judged the retry after two consecutive readability rejections ${trace.calls[2]?.judged} times`,
+		]);
 	});
 
 	it("the aborted-write oracle reports a decision a probe writes during an interrupted ask", async () => {

@@ -12,7 +12,11 @@ describe("resolveEvidence", () => {
 	writeFileSync(join(dir, "crlf.txt"), "a\r\nb\r\nc\r\n");
 	const numbered = Array.from({ length: 9000 }, (_, index) => `line ${index + 1} ${"x".repeat(60)}`);
 	writeFileSync(join(dir, "large.txt"), `${numbered.join("\n")}\n`);
-	const file = (fields: Omit<FileEvidence, "kind">): FileEvidence => ({ kind: "file", ...fields });
+	const file = (fields: Omit<FileEvidence, "kind" | "note"> & { note?: string }): FileEvidence => ({
+		kind: "file",
+		note: "evidence explanation",
+		...fields,
+	});
 	writeFileSync(
 		join(dir, "dot.gif"),
 		Uint8Array.from([
@@ -30,17 +34,23 @@ describe("resolveEvidence", () => {
 
 	it("reads one line for a start alone, and cuts a window at the end of the file", async () => {
 		const [single, cut] = await resolveEvidence([file({ path: "five.ts", start: 2 }), file({ path: "five.ts", start: 4, end: 40 })], dir);
-		expect(single).toEqual({ kind: "file", path: "five.ts", start: 2, end: 2, lines: ["two"] });
-		expect(cut).toEqual({ kind: "file", path: "five.ts", start: 4, end: 5, lines: ["four", "five"] });
+		expect(single).toEqual({ kind: "file", path: "five.ts", start: 2, end: 2, lines: ["two"], note: "evidence explanation" });
+		expect(cut).toEqual({ kind: "file", path: "five.ts", start: 4, end: 5, lines: ["four", "five"], note: "evidence explanation" });
 	});
 
 	it("reports a window that starts past the end of the file, counting a final newline as no line", async () => {
 		const [past, afterNewline] = await resolveEvidence([file({ path: "five.ts", start: 9 }), file({ path: "crlf.txt", start: 4 })], dir);
-		expect(past).toEqual({ kind: "unreadable", path: "five.ts", error: tr("line window is outside the file", "行段超出文件范围") });
+		expect(past).toEqual({
+			kind: "unreadable",
+			path: "five.ts",
+			error: tr("line window is outside the file", "行段超出文件范围"),
+			note: "evidence explanation",
+		});
 		expect(afterNewline).toEqual({
 			kind: "unreadable",
 			path: "crlf.txt",
 			error: tr("line window is outside the file", "行段超出文件范围"),
+			note: "evidence explanation",
 		});
 	});
 
@@ -49,14 +59,35 @@ describe("resolveEvidence", () => {
 			[file({ path: "large.txt", start: 8000, end: 8002 }), file({ path: "large.txt", start: 1, end: 3000 })],
 			dir,
 		);
-		expect(middle).toEqual({ kind: "file", path: "large.txt", start: 8000, end: 8002, lines: numbered.slice(7999, 8002) });
-		expect(long).toEqual({ kind: "file", path: "large.txt", start: 1, end: 3000, lines: numbered.slice(0, 3000) });
+		expect(middle).toEqual({
+			kind: "file",
+			path: "large.txt",
+			start: 8000,
+			end: 8002,
+			lines: numbered.slice(7999, 8002),
+			note: "evidence explanation",
+		});
+		expect(long).toEqual({
+			kind: "file",
+			path: "large.txt",
+			start: 1,
+			end: 3000,
+			lines: numbered.slice(0, 3000),
+			note: "evidence explanation",
+		});
 	});
 
 	it("shows the first 40 lines without a window, and drops carriage returns", async () => {
 		const [head, crlf] = await resolveEvidence([file({ path: "large.txt" }), file({ path: "crlf.txt", start: 1, end: 3 })], dir);
-		expect(head).toEqual({ kind: "file", path: "large.txt", start: 1, end: 40, lines: numbered.slice(0, 40) });
-		expect(crlf).toEqual({ kind: "file", path: "crlf.txt", start: 1, end: 3, lines: ["a", "b", "c"] });
+		expect(head).toEqual({
+			kind: "file",
+			path: "large.txt",
+			start: 1,
+			end: 40,
+			lines: numbered.slice(0, 40),
+			note: "evidence explanation",
+		});
+		expect(crlf).toEqual({ kind: "file", path: "crlf.txt", start: 1, end: 3, lines: ["a", "b", "c"], note: "evidence explanation" });
 	});
 
 	it("shows a picture as an image at its absolute path and any other non-text file as binary, reading no lines", async () => {
@@ -70,13 +101,13 @@ describe("resolveEvidence", () => {
 
 	it("reads a UTF-8 file whose first 4096 bytes end inside a character as text", async () => {
 		const [wide] = await resolveEvidence([file({ path: "wide.txt", start: 2 })], dir);
-		expect(wide).toEqual({ kind: "file", path: "wide.txt", start: 2, end: 2, lines: ["second"] });
+		expect(wide).toEqual({ kind: "file", path: "wide.txt", start: 2, end: 2, lines: ["second"], note: "evidence explanation" });
 	});
 
 	it("treats a file ending inside a character, or with an invalid sequence across the first 4096 bytes, as binary", async () => {
 		const [cut, badTail] = await resolveEvidence([file({ path: "cut.txt" }), file({ path: "bad-tail.txt" })], dir);
-		expect(cut).toEqual({ kind: "binary", path: "cut.txt" });
-		expect(badTail).toEqual({ kind: "binary", path: "bad-tail.txt" });
+		expect(cut).toEqual({ kind: "binary", path: "cut.txt", note: "evidence explanation" });
+		expect(badTail).toEqual({ kind: "binary", path: "bad-tail.txt", note: "evidence explanation" });
 	});
 
 	it("shows quoted text as its lines under the source the model names, without reading anything", async () => {
