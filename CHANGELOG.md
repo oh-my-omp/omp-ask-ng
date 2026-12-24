@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Updated the shared copies of `internal-url.ts`, `tool-entry.ts` to oh-my-omp/shared@c8e9314.
+
 ## [0.6.2] - 2026-12-23
 
 ### Changed
