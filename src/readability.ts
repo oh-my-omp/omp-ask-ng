@@ -135,7 +135,7 @@ const SENTENCE_QUESTIONS = {
 	ungrounded: {
 		type: "noul",
 		instructions:
-			"Does `sentence` make a factual claim about existing code, docs, rules, logs, tests, or earlier decisions without naming a verifiable source (such as a file path with lines, an evidence entry in `dialog`, a command output, or a document/issue reference shown in `dialog`)?",
+			"Does `sentence` make a factual claim about existing code, docs, rules, logs, tests, or earlier decisions whose source is neither named in `sentence` nor backed by a cited source or evidence entry in `dialog` (hypothetical consequences of choosing an option or pure questions are not ungrounded)?",
 	},
 	distorted: {
 		type: "noul",
