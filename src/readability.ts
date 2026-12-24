@@ -142,7 +142,7 @@ export function sentencesOf(texts: readonly string[]): string[] {
 	const all = texts.flatMap((text) =>
 		text
 			.replace(URL, "<link>")
-			.split(/(?<=[！？!?])\s*|[。；;\n]|(?<=[.])\s/)
+			.split(/(?<=[！？!?])(?![”’"')）\]】])\s*|[。；;\n]|(?<=[.])\s/)
 			.map((part) => part.replace(/^[ ，,：:]+|[ ，,：:]+$/g, ""))
 			.filter((part) => part.length >= SENTENCE_MIN_LENGTH),
 	);
