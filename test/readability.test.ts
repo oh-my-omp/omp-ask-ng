@@ -3,7 +3,6 @@ import { type JudgmentRequest, type JudgmentResult, type Questions, tokenUsage }
 import type { ResolvedEvidence } from "../src/brief.ts";
 import {
 	type BranchEntry,
-	candidateTerms,
 	consecutiveAskRejections,
 	gateUnlessRetry,
 	type NoulJudge,
@@ -46,12 +45,9 @@ const NO_EVIDENCE: readonly (readonly ResolvedEvidence[])[] = [[], []];
 
 interface Verdict {
 	readonly svo?: number;
+	readonly path_svo?: number;
 	readonly ungrounded?: number;
 	readonly distorted?: number;
-	readonly unshown?: number;
-	readonly jargon?: number;
-	readonly known?: number;
-	readonly said?: number;
 	readonly explained?: number;
 	readonly faithful?: number;
 }
@@ -79,10 +75,9 @@ function scripted(verdict: (subject: string) => Verdict, seen: { state: string; 
 				const said = verdict(state.sentence);
 				return judged(request, {
 					svo: said.svo ?? 1,
+					path_svo: said.path_svo ?? 0,
 					ungrounded: said.ungrounded ?? 0,
 					distorted: said.distorted ?? 0,
-					unshown: said.unshown ?? 0,
-					jargon: said.jargon ?? 0,
 				});
 			}
 			if (
@@ -97,13 +92,10 @@ function scripted(verdict: (subject: string) => Verdict, seen: { state: string; 
 				const said = verdict(state.evidence_item.source);
 				return judged(request, {
 					explained: said.explained ?? 1,
-					svo: said.svo ?? 1,
 					faithful: said.faithful ?? 1,
 				});
 			}
-			const term = /`([^`]+)`/.exec(request.questions.known?.instructions ?? "")?.[1] ?? "";
-			const said = verdict(term);
-			return judged(request, { known: said.known ?? 1, said: said.said ?? 1 });
+			throw new Error(`unexpected judge request: ${text}`);
 		},
 	};
 }
@@ -121,7 +113,7 @@ const noWarn = (message: string) => {
 };
 
 describe("readability gate", () => {
-	it("passes a call whose every sentence, term and evidence entry passes", async () => {
+	it("passes a call whose every sentence and evidence entry passes", async () => {
 		expect(
 			await readabilityGate(
 				scripted(() => ({})),
@@ -133,11 +125,15 @@ describe("readability gate", () => {
 		).toEqual({ kind: "pass" });
 	});
 
-	it("rejects a sentence lacking complete SVO, ungrounded, or distorting original wording, and instructs keeping exact original text", async () => {
+	it("rejects sentences failing SVO, file-path-as-SVO, grounding or source fidelity and preserves original wording", async () => {
+		const resolved: readonly (readonly ResolvedEvidence[])[] = [
+			[{ kind: "file", path: "src/retry.ts", start: 41, end: 42, lines: ["for (;;) {", "  await send();"], note: "retry loop" }],
+			[],
+		];
 		const gate = await readabilityGate(
-			scripted((subject) => (subject.includes("每次失败都立即重发") ? { svo: 0.1, ungrounded: 0.9, distorted: 0.85 } : {})),
+			scripted((subject) => (subject.includes("每次失败都立即重发") ? { svo: 0.1, path_svo: 0.95, ungrounded: 0.9, distorted: 0.85 } : {})),
 			questions,
-			NO_EVIDENCE,
+			resolved,
 			undefined,
 			noWarn,
 		);
@@ -145,58 +141,43 @@ describe("readability gate", () => {
 		if (gate.kind !== "reject") return;
 		expect(gate.problems).toHaveLength(1);
 		expect(gate.problems[0]).toStartWith('question "retry" is hard to understand');
-		expect(gate.problems[0]).toContain("KEEPING exact original wording, identifiers, codes and quotes intact");
+		expect(gate.problems[0]).toContain("keeping original wording and symbols verbatim");
 		expect(gate.problems[0]).toContain("每次失败都立即重发");
-		expect(gate.problems[0]).toContain("lacks a complete subject-verb-object structure");
-		expect(gate.problems[0]).toContain("factual claim without a verifiable source");
-		expect(gate.problems[0]).toContain("contradicts its cited source, drops original wording/identifiers or swaps concepts");
+		expect(gate.problems[0]).toContain("missing explicit subject, verb or object");
+		expect(gate.problems[0]).toContain("uses a file name or path as subject or object");
+		expect(gate.problems[0]).toContain("states a factual claim without a verifiable source");
+		expect(gate.problems[0]).toContain("contradicts or distorts the cited evidence");
 		expect(gate.problems[0]).not.toContain("met 语义");
 	});
 
-	it("names every readability reason and tells the model to keep original terms alongside explanations", async () => {
-		const gate = await readabilityGate(
-			scripted((subject) => (subject.includes("met 语义") ? { unshown: 0.9, jargon: 0.8 } : {})),
-			questions,
-			NO_EVIDENCE,
-			undefined,
-			noWarn,
-		);
-		expect(gate.kind === "reject" && gate.problems[0]).toContain("mentions something the dialog never explains");
-		expect(gate.kind === "reject" && gate.problems[0]).toContain("keep the original name/number and explain what it is");
-		expect(gate.kind === "reject" && gate.problems[0]).toContain("keep the original term and explain it alongside in plain words");
-	});
-
-	it("rejects a code that is neither common knowledge nor explained, and passes one that is either", async () => {
+	it("does not run separate symbol or term-policing judge calls", async () => {
+		const calls: { state: string; asked: string[] }[] = [];
 		const coded = parsed({
 			questions: [
 				{
 					id: "coded",
-					question: "按 K6 退役还是保留 SSH 入口？",
-					brief: { where: "K6 在 #592 里定义", what: "选退役或保留", how: "选一个" },
+					question: "团队应按 K6 退役还是保留 SSH 入口？",
+					brief: { where: "架构文档在 #592 里定义了 K6 规则", what: "团队选退役或保留", how: "团队按成本做取舍" },
 					options: [
-						{ label: "退役", tradeoff: "释放资源" },
-						{ label: "保留", tradeoff: "不改" },
+						{ label: "退役", tradeoff: "团队释放闲置资源" },
+						{ label: "保留", tradeoff: "团队保留现有入口" },
 					],
 				},
 			],
 		});
-		const gate = await readabilityGate(
-			scripted((subject) => (subject === "K6" ? { known: 0.1, said: 0.2 } : subject === "#592" ? { known: 0.1, said: 0.9 } : {})),
-			coded,
-			[[]],
-			undefined,
-			noWarn,
-		);
-		expect(gate.kind).toBe("reject");
-		if (gate.kind !== "reject") return;
-		expect(gate.problems[0]).toContain(
-			"`K6`: neither common knowledge nor explained in the dialog (keep `K6` and add a plain explanation beside it)",
-		);
-		expect(gate.problems[0]).not.toContain("`#592`");
-		expect(gate.problems[0]).not.toContain("`SSH`");
+		expect(
+			await readabilityGate(
+				scripted(() => ({}), calls),
+				coded,
+				[[]],
+				undefined,
+				noWarn,
+			),
+		).toEqual({ kind: "pass" });
+		expect(calls.every((call) => call.state.includes('"sentence"'))).toBe(true);
 	});
 
-	it("passes resolved evidence content and explanations into the dialog and checks evidence explanation, SVO and fidelity", async () => {
+	it("passes resolved evidence content and explanations into the dialog and checks explanation and fidelity", async () => {
 		const calls: { state: string; asked: string[] }[] = [];
 		const resolved: readonly (readonly ResolvedEvidence[])[] = [
 			[
@@ -218,7 +199,7 @@ describe("readability gate", () => {
 			[],
 		];
 		const gate = await readabilityGate(
-			scripted((subject) => (subject === "src/retry.ts:41-42" ? { explained: 0.2, svo: 0.1, faithful: 0.3 } : {}), calls),
+			scripted((subject) => (subject === "src/retry.ts:41-42" ? { explained: 0.2, faithful: 0.3 } : {}), calls),
 			questions,
 			resolved,
 			undefined,
@@ -227,20 +208,19 @@ describe("readability gate", () => {
 		expect(gate.kind).toBe("reject");
 		if (gate.kind !== "reject") return;
 		expect(gate.problems[0]).toContain("evidence `src/retry.ts:41-42`:");
-		expect(gate.problems[0]).toContain("does not clearly explain what this evidence shows and how it supports the decision");
-		expect(gate.problems[0]).toContain("lacks complete subject-verb-object sentences");
-		expect(gate.problems[0]).toContain("does not accurately match the evidence content, drops key original terms or swaps concepts");
+		expect(gate.problems[0]).toContain("note does not explain what this evidence shows and how it supports the decision");
+		expect(gate.problems[0]).toContain("note does not match the evidence content or distorts it");
 		expect(calls.some((call) => call.state.includes("await send()") && call.asked.includes("distorted"))).toBe(true);
 		const fileCall = calls.find((call) => {
 			const state: { evidence_item?: { source?: string } } = JSON.parse(call.state);
 			return state.evidence_item?.source === "src/retry.ts:41-42";
 		});
-		expect(fileCall?.asked).toEqual(["explained", "svo", "faithful"]);
+		expect(fileCall?.asked).toEqual(["explained", "faithful"]);
 		const imageCall = calls.find((call) => {
 			const state: { evidence_item?: { source?: string } } = JSON.parse(call.state);
 			return state.evidence_item?.source === "shots/retry.png";
 		});
-		expect(imageCall?.asked).toEqual(["explained", "svo"]);
+		expect(imageCall?.asked).toEqual(["explained"]);
 	});
 
 	it("rejects unreadable file evidence deterministically without calling the judge for that entry", async () => {
@@ -258,11 +238,11 @@ describe("readability gate", () => {
 		);
 		expect(gate.kind).toBe("reject");
 		if (gate.kind !== "reject") return;
-		expect(gate.problems[0]).toContain("evidence `src/missing.ts`: cannot be read to verify provenance (file not found)");
+		expect(gate.problems[0]).toContain("evidence `src/missing.ts`: cannot be read (file not found)");
 		expect(calls.some((call) => call.state.includes('"evidence_item"') && call.state.includes("src/missing.ts"))).toBe(false);
 	});
 
-	it("judges each question alone, with its brief, risks, tradeoffs, holds_when, cost and evidence", async () => {
+	it("scopes grounding and fidelity to factual fields and path_svo to file-referencing sentences", async () => {
 		const rich = parsed({
 			questions: [
 				{
@@ -298,10 +278,11 @@ describe("readability gate", () => {
 			undefined,
 			noWarn,
 		);
-		expect(calls.some((call) => call.state.includes("每次失败都立即重发请求") && call.asked.includes("svo"))).toBe(true);
-		expect(calls.some((call) => call.state.includes("无限重试会掩盖下游故障") && call.asked.includes("svo"))).toBe(true);
-		expect(calls.some((call) => call.state.includes("团队需要新增 1 张幂等表") && call.asked.includes("svo"))).toBe(true);
-		expect(calls.some((call) => call.state.includes("下游接口能够幂等吸收重复写入") && call.asked.includes("svo"))).toBe(true);
+		expect(calls.some((call) => call.state.includes("每次失败都立即重发请求") && call.asked.includes("ungrounded"))).toBe(true);
+		expect(calls.some((call) => call.state.includes("每次失败都立即重发请求") && call.asked.includes("path_svo"))).toBe(true);
+		expect(calls.some((call) => call.state.includes("无限重试会掩盖下游故障") && call.asked.includes("ungrounded"))).toBe(true);
+		expect(calls.some((call) => call.state.includes("团队需要新增 1 张幂等表") && !call.asked.includes("ungrounded"))).toBe(true);
+		expect(calls.some((call) => call.state.includes("下游接口能够幂等吸收重复写入") && !call.asked.includes("ungrounded"))).toBe(true);
 		expect(calls.some((call) => call.state.includes("监控模块在触发条件满足后") && call.state.includes("每次失败都立即重发请求"))).toBe(
 			false,
 		);
@@ -336,21 +317,20 @@ describe("readability gate", () => {
 });
 
 describe("what the gate hands the judge", () => {
-	it("finds codes, hashes and abbreviations but not links or plain words", () => {
-		expect(candidateTerms(["按 #243 和 §3 做，见 https://example.com/pull/265，提交 d685d0d，F106 另开，SSH 入口，VM110 上跑"])).toEqual([
-			"#243",
-			"§3",
-			"d685d0d",
-			"F106",
-			"SSH",
-			"VM110",
-		]);
-	});
-
-	it("splits prose at sentence ends and drops fragments too short to be one", () => {
-		expect(sentencesOf(["选 B: 删掉序列化器。然后再复审一遍；合并", "好", "见 https://example.com/x 里的说明"])).toEqual([
+	it("splits prose at sentence ends, preserves question marks, keeps quoted questions intact, and drops short fragments", () => {
+		expect(
+			sentencesOf([
+				"选 B: 删掉序列化器。然后再复审一遍；合并",
+				"好",
+				"客户端应该怎么重试？继续吗？",
+				"原文是 “should it retry?”（docs/spec.md 第 5 行）。",
+				"见 https://example.com/x 里的说明",
+			]),
+		).toEqual([
 			"选 B: 删掉序列化器",
 			"然后再复审一遍",
+			"客户端应该怎么重试？",
+			"原文是 “should it retry?”（docs/spec.md 第 5 行）",
 			"见 <link> 里的说明",
 		]);
 	});

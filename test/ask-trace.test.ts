@@ -80,19 +80,9 @@ function traced(script: Script): Trace {
 		complete: async (prompt) => {
 			log.push("judge");
 			script.onJudge?.(JSON.stringify(prompt));
-			const jargon = script.judge === "reject" ? "yes" : "no";
+			const svo = script.judge === "reject" ? "no" : "yes";
 			return {
-				text: [
-					"svo: yes",
-					"ungrounded: no",
-					"distorted: no",
-					"unshown: no",
-					`jargon: ${jargon}`,
-					"known: yes",
-					"said: yes",
-					"explained: yes",
-					"faithful: yes",
-				].join("\n"),
+				text: [`svo: ${svo}`, "path_svo: no", "ungrounded: no", "distorted: no", "explained: yes", "faithful: yes"].join("\n"),
 			};
 		},
 	});
