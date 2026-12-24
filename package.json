@@ -47,7 +47,7 @@
 			"readability.judge": {
 				"type": "boolean",
 				"default": true,
-				"description": "When a judge model is available, reject asks it finds hard to understand so the agent rewrites them"
+				"description": "When a judge model is available, reject asks that fail readability, complete SVO, provenance, original-wording fidelity or evidence-explanation checks so the agent rewrites them"
 			}
 		}
 	},

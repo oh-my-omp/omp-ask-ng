@@ -16,13 +16,13 @@ export type ResolvedEvidence =
 			readonly start: number;
 			readonly end: number;
 			readonly lines: readonly string[];
-			readonly note?: string;
+			readonly note: string;
 	  }
-	| { readonly kind: "image"; readonly path: string; readonly src: string; readonly note?: string }
-	| { readonly kind: "binary"; readonly path: string; readonly note?: string }
-	| { readonly kind: "directory"; readonly path: string; readonly note?: string }
-	| { readonly kind: "text"; readonly source: string; readonly lang?: string; readonly lines: readonly string[]; readonly note?: string }
-	| { readonly kind: "unreadable"; readonly path: string; readonly error: string; readonly note?: string };
+	| { readonly kind: "image"; readonly path: string; readonly src: string; readonly note: string }
+	| { readonly kind: "binary"; readonly path: string; readonly note: string }
+	| { readonly kind: "directory"; readonly path: string; readonly note: string }
+	| { readonly kind: "text"; readonly source: string; readonly lang?: string; readonly lines: readonly string[]; readonly note: string }
+	| { readonly kind: "unreadable"; readonly path: string; readonly error: string; readonly note: string };
 
 function displayLine(line: string): string {
 	return line.replace(/\t/g, "  ").replace(/\s+$/u, "");
@@ -53,7 +53,7 @@ async function readWindow(absolute: string, start: number, end: number): Promise
 }
 
 async function readFileRef(ref: FileEvidence, cwd: string): Promise<ResolvedEvidence> {
-	const note = ref.note?.trim();
+	const note = ref.note.trim();
 	const absolute = resolve(cwd, ref.path);
 	try {
 		const info = await stat(absolute);
@@ -82,7 +82,7 @@ function quotedText(ref: TextEvidence): ResolvedEvidence {
 		.replace(/\r?\n$/, "")
 		.split(/\r?\n/)
 		.map(displayLine);
-	return { kind: "text", source: ref.source.trim(), lang: ref.lang, lines, note: ref.note?.trim() };
+	return { kind: "text", source: ref.source.trim(), lang: ref.lang, lines, note: ref.note.trim() };
 }
 
 function resolveRef(ref: EvidenceRef, cwd: string): Promise<ResolvedEvidence> {

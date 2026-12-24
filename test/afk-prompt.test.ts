@@ -59,7 +59,7 @@ const question: AskQuestion = {
 			{ kind: "file", path: "tool.bin", note: "an executable" },
 			{ kind: "file", path: "missing.txt", note: "gone since the ask" },
 			{ kind: "text", source: "bun test", text: "3 pass\n0 fail", lang: "text", note: "after the change" },
-			{ kind: "text", source: "`git log`", text: "abc123 ship it" },
+			{ kind: "text", source: "`git log`", text: "abc123 ship it", note: "latest commit on main" },
 		],
 		demo: { kind: "frames", frames: [{ body: "```\nbefore\n```", caption: "how it shows now" }] },
 	},
@@ -143,10 +143,10 @@ describe("renderAskPrompt inline code", () => {
 				what: "this",
 				how: "so",
 				evidence: [
-					{ kind: "text", source: "run `x`", text: "x" },
-					{ kind: "file", path: " spaced " },
-					{ kind: "file", path: " \t " },
-					{ kind: "file", path: "   " },
+					{ kind: "text", source: "run `x`", text: "x", note: "command output" },
+					{ kind: "file", path: " spaced ", note: "spaced filename" },
+					{ kind: "file", path: " \t ", note: "tab filename" },
+					{ kind: "file", path: "   ", note: "blank filename" },
 				],
 			},
 		};

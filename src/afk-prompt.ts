@@ -49,8 +49,8 @@ function numbered(lines: readonly string[], start: number): string {
 	return lines.map((line, index) => `${String(start + index).padStart(width)}  ${line}`).join("\n");
 }
 
-function noteLine(note: string | undefined): readonly string[] {
-	return note === undefined ? [] : [`Note: ${note}`];
+function noteLine(note: string): readonly string[] {
+	return note === "" ? [] : [`Note: ${note}`];
 }
 
 function imageMime(bytes: Uint8Array): string | undefined {

@@ -250,7 +250,7 @@ async function citationProblem(citation: Citation, root: string, cwd: string): P
 	if (!(await stat(absolute)).isFile()) {
 		return `${citation.at}: ${label} is not a regular file; cite one line of a text file, or write "inference: <supporting premise>"`;
 	}
-	const [entry] = await resolveEvidence([{ kind: "file", path: absolute, start: citation.line }], cwd);
+	const [entry] = await resolveEvidence([{ kind: "file", path: absolute, start: citation.line, note: label }], cwd);
 	return entry === undefined
 		? `${citation.at}: ${label} could not be read; cite a line of a text file, or write "inference: <supporting premise>"`
 		: lineProblem(entry, citation);

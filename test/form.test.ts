@@ -47,7 +47,7 @@ const cache: AskQuestion = {
 
 const evidence: ResolvedEvidence[] = [
 	{ kind: "file", path: "src/retry.ts", start: 41, end: 42, lines: ["for (;;) {", "  await send();"], note: "the loop" },
-	{ kind: "text", source: "server log", lines: ["timeout after 30s"] },
+	{ kind: "text", source: "server log", lines: ["timeout after 30s"], note: "timeout observed in production" },
 ];
 
 const GIF = Uint8Array.from([

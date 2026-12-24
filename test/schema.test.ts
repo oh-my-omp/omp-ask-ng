@@ -37,11 +37,11 @@ describe("parseParams", () => {
 	it("maps inline evidence_files and evidence_quotes onto brief.evidence", () => {
 		const params = parsed({
 			evidence_files: [{ path: "README.md", start: 1, end: 5, note: "why" }],
-			evidence_quotes: [{ source: "bun test", text: "3 pass", lang: "text" }],
+			evidence_quotes: [{ source: "bun test", text: "3 pass", lang: "text", note: "test run output" }],
 		});
 		expect(params.questions[0]!.brief.evidence).toEqual([
 			{ kind: "file", path: "README.md", start: 1, end: 5, note: "why" },
-			{ kind: "text", source: "bun test", text: "3 pass", lang: "text" },
+			{ kind: "text", source: "bun test", text: "3 pass", lang: "text", note: "test run output" },
 		]);
 	});
 
@@ -167,8 +167,8 @@ describe("parseParams validation", () => {
 
 	it("accepts any number of evidence references and windows of any length", () => {
 		const evidence_files = [
-			...Array.from({ length: 8 }, (_, index) => ({ path: `src/f${index}.ts` })),
-			{ path: "src/retry.ts", start: 1, end: 3000 },
+			...Array.from({ length: 8 }, (_, index) => ({ path: `src/f${index}.ts`, note: `file ${index} explanation` })),
+			{ path: "src/retry.ts", start: 1, end: 3000, note: "full retry module" },
 		];
 		expect(problems(wire({ evidence_files }))).toEqual([]);
 	});
@@ -178,8 +178,8 @@ describe("parseParams validation", () => {
 			problems(
 				wire({
 					evidence_files: [
-						{ path: "src/retry.ts", end: 58 },
-						{ path: "src/retry.ts", start: 58, end: 41 },
+						{ path: "src/retry.ts", end: 58, note: "retry window" },
+						{ path: "src/retry.ts", start: 58, end: 41, note: "reversed retry window" },
 					],
 				}),
 			),
@@ -190,7 +190,7 @@ describe("parseParams validation", () => {
 	});
 
 	it("rejects quoted text with a multi-line source", () => {
-		expect(problems(wire({ evidence_quotes: [{ source: "bun test\n(run 2)", text: "3 pass" }] }))).toEqual([
+		expect(problems(wire({ evidence_quotes: [{ source: "bun test\n(run 2)", text: "3 pass", note: "test output" }] }))).toEqual([
 			"questions[0].brief.evidence[0].source: more than one line; name where the text came from in one line and put the text in text",
 		]);
 	});
@@ -265,6 +265,22 @@ describe("omompTool registration boundary", () => {
 	it("refuses blank required fields with host Validation failed for tool ask", () => {
 		const call = boundaryCaller();
 		expect(() => call(wire({ brief: { where: "   ", what: "选重试策略", how: "A 要迁移" } }))).toThrow(/Validation failed for tool "ask"/);
+	});
+
+	it("requires a non-empty note on every file and quote evidence entry", () => {
+		const call = boundaryCaller();
+		expect(() => call({ questions: [{ ...question(), evidence_files: [{ path: "src/retry.ts" }] }] })).toThrow(
+			/Validation failed for tool "ask"/,
+		);
+		expect(() => call({ questions: [{ ...question(), evidence_files: [{ path: "src/retry.ts", note: "   " }] }] })).toThrow(
+			/Validation failed for tool "ask"/,
+		);
+		expect(() => call({ questions: [{ ...question(), evidence_quotes: [{ source: "bun test", text: "3 pass" }] }] })).toThrow(
+			/Validation failed for tool "ask"/,
+		);
+		expect(() => call({ questions: [{ ...question(), evidence_quotes: [{ source: "bun test", text: "3 pass", note: "  " }] }] })).toThrow(
+			/Validation failed for tool "ask"/,
+		);
 	});
 
 	it("refuses empty array items with their field path and index", () => {

@@ -19,7 +19,12 @@ const evidenceFileParamSchema = z
 				"a 1-based line number where the window ends, inclusive; needs start, and omitted means start alone. Cite non-adjacent windows separately",
 			)
 			.optional(),
-		note: z.string().min(1).describe("text saying why this evidence matters").optional(),
+		note: z
+			.string()
+			.min(1)
+			.describe(
+				"non-empty text explaining in complete subject-verb-object sentences what this file excerpt shows and how it supports the decision, preserving exact original terms",
+			),
 	})
 	.describe("a file evidence entry read directly from disk");
 
@@ -31,7 +36,12 @@ const evidenceQuoteParamSchema = z
 			.describe("one non-empty line naming where the text came from (command, URL, log, tool result); shown as your claim, not checked"),
 		text: z.string().min(1).describe("the non-empty text quoted as it appeared there"),
 		lang: z.string().min(1).describe("a highlight language for the text, such as bash, json, diff").optional(),
-		note: z.string().min(1).describe("text saying why this evidence matters").optional(),
+		note: z
+			.string()
+			.min(1)
+			.describe(
+				"non-empty text explaining in complete subject-verb-object sentences what this quoted text shows and how it supports the decision, preserving exact original terms",
+			),
 	})
 	.describe("a quoted text evidence entry");
 
@@ -54,11 +64,31 @@ const demoFileParamSchema = z
 
 const briefParamSchema = z
 	.object({
-		where: z.string().min(1).describe("non-empty text saying what exists now: paths, symbols, the observation that forces the decision"),
-		what: z.string().min(1).describe("non-empty text naming the decision, and why code, docs and conventions cannot make it"),
-		how: z.string().min(1).describe("non-empty text saying what happens after each answer, and which constraint decides it"),
+		where: z
+			.string()
+			.min(1)
+			.describe(
+				"non-empty text in complete subject-verb-object sentences stating what exists now, keeping exact original wording and identifiers alongside plain explanations, and citing a verifiable source for every factual claim",
+			),
+		what: z
+			.string()
+			.min(1)
+			.describe(
+				"non-empty text in complete subject-verb-object sentences naming the decision, preserving exact original terms alongside plain explanations, and stating why code, docs and conventions cannot decide it",
+			),
+		how: z
+			.string()
+			.min(1)
+			.describe(
+				"non-empty text in complete subject-verb-object sentences stating what follows each answer and which constraint decides it, preserving exact original terms",
+			),
 		diagram: z.string().min(1).describe("Mermaid source of a flowchart, sequence diagram or state diagram").optional(),
-		risks: z.array(z.string().min(1)).describe("one risk per line: what could go wrong with the decision itself").optional(),
+		risks: z
+			.array(z.string().min(1))
+			.describe(
+				"an array of complete subject-verb-object lines naming what could go wrong with the decision itself, preserving exact original terms",
+			)
+			.optional(),
 	})
 	.describe("the decision's background: where things stand, what is being decided and what follows each answer");
 
@@ -68,10 +98,29 @@ const optionParamSchema = z
 			.string()
 			.min(1)
 			.describe("the option's short title, shown on its row; one line, unique within the question, and not starting with Other"),
-		description: z.string().min(1).describe("one line that disambiguates the option; never the tradeoff").optional(),
-		tradeoff: z.string().min(1).describe("one non-empty line: what the option buys and what it costs"),
-		holds_when: z.string().min(1).describe("text naming the condition under which this option is right").optional(),
-		cost: z.string().min(1).describe("text naming what changes: files, migrations, time").optional(),
+		description: z
+			.string()
+			.min(1)
+			.describe("one complete line that disambiguates the option while preserving exact original terms; never the tradeoff")
+			.optional(),
+		tradeoff: z
+			.string()
+			.min(1)
+			.describe(
+				"one non-empty line in complete subject-verb-object wording stating what the option gains and costs without dropping original terms",
+			),
+		holds_when: z
+			.string()
+			.min(1)
+			.describe(
+				"text in complete subject-verb-object wording stating the condition under which this option is right, preserving original terms",
+			)
+			.optional(),
+		cost: z
+			.string()
+			.min(1)
+			.describe("text in complete subject-verb-object wording stating what changes: files, migrations, time")
+			.optional(),
 		demo_frames: z
 			.array(demoFrameParamSchema)
 			.min(1)
@@ -89,7 +138,12 @@ export const questionParamSchema = z
 			.describe(
 				"a non-empty decision id, unique within the call; reuse it when rephrasing the same AFK decision and use a new id for a different decision. The answer is reported under it",
 			),
-		question: z.string().min(1).describe("non-empty text of one or two sentences; the brief carries the context"),
+		question: z
+			.string()
+			.min(1)
+			.describe(
+				"non-empty text of one or two complete subject-verb-object sentences preserving exact original terms alongside plain explanations; the brief carries the context",
+			),
 		header: z.string().min(1).describe("a short section title").optional(),
 		options: z.array(optionParamSchema).min(2).max(5).describe("an array of 2 to 5 options, each a choice the user can pick"),
 		recommended: z
@@ -98,8 +152,16 @@ export const questionParamSchema = z
 			.describe("an integer: the 0-based index of the option you would pick; marked as recommended, never preselected")
 			.optional(),
 		brief: briefParamSchema,
-		evidence_files: z.array(evidenceFileParamSchema).describe("an array of file evidence entries read directly from disk").optional(),
-		evidence_quotes: z.array(evidenceQuoteParamSchema).describe("an array of quoted text evidence entries").optional(),
+		evidence_files: z
+			.array(evidenceFileParamSchema)
+			.describe(
+				"an array of file evidence entries read directly from disk, each with a required note explaining what the excerpt shows and supports",
+			)
+			.optional(),
+		evidence_quotes: z
+			.array(evidenceQuoteParamSchema)
+			.describe("an array of quoted text evidence entries, each with a required note explaining what the quote shows and supports")
+			.optional(),
 		demo_frames: z
 			.array(demoFrameParamSchema)
 			.min(1)
