@@ -347,12 +347,10 @@ describe("what the gate hands the judge", () => {
 		]);
 	});
 
-	it("splits prose at sentence ends and drops fragments too short to be one", () => {
-		expect(sentencesOf(["选 B: 删掉序列化器。然后再复审一遍；合并", "好", "见 https://example.com/x 里的说明"])).toEqual([
-			"选 B: 删掉序列化器",
-			"然后再复审一遍",
-			"见 <link> 里的说明",
-		]);
+	it("splits prose at sentence ends, preserves question marks, and drops fragments too short to be one", () => {
+		expect(
+			sentencesOf(["选 B: 删掉序列化器。然后再复审一遍；合并", "好", "客户端应该怎么重试？继续吗？", "见 https://example.com/x 里的说明"]),
+		).toEqual(["选 B: 删掉序列化器", "然后再复审一遍", "客户端应该怎么重试？", "见 <link> 里的说明"]);
 	});
 });
 

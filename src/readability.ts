@@ -119,7 +119,7 @@ export function sentencesOf(texts: readonly string[]): string[] {
 	const all = texts.flatMap((text) =>
 		text
 			.replace(URL, "<link>")
-			.split(/[。；;！？!?\n]|(?<=[.])\s/)
+			.split(/(?<=[！？!?])\s*|[。；;\n]|(?<=[.])\s/)
 			.map((part) => part.replace(/^[ ，,：:]+|[ ，,：:]+$/g, ""))
 			.filter((part) => part.length >= SENTENCE_MIN_LENGTH),
 	);
@@ -130,7 +130,7 @@ const SENTENCE_QUESTIONS = {
 	svo: {
 		type: "noul",
 		instructions:
-			"Does `sentence` state a complete subject-verb-object structure (an explicit concrete subject naming who or what acts or holds the state, an explicit predicate/action, and an explicit target/object when the action takes one), without omitting the actor or using a bare file path as the subject or object?",
+			"Does `sentence` have a complete subject-verb-object structure (for both statements and questions: an explicit concrete actor or entity as subject, an explicit action or state as predicate, and an explicit target or object whenever the predicate takes one), without omitting the subject/object or using a file name, file path, or path:line citation as the subject or object?",
 	},
 	ungrounded: {
 		type: "noul",
@@ -163,7 +163,7 @@ const EVIDENCE_BASE_QUESTIONS = {
 	svo: {
 		type: "noul",
 		instructions:
-			"Is `evidence_item.explanation` written in complete subject-verb-object sentences naming the concrete subject, predicate/action, and target/object without omitting the actor or using a bare file path as the subject or object?",
+			"Is `evidence_item.explanation` written in complete subject-verb-object sentences naming an explicit concrete actor or entity as subject, an explicit action or state as predicate, and an explicit target or object whenever the predicate takes one, without omitting the actor or using a file name, file path, or path:line citation as the subject or object?",
 	},
 } satisfies Record<string, NoulQuestion>;
 
@@ -375,7 +375,7 @@ export function unreadableQuestions(questions: readonly AskQuestion[], findings:
 }
 
 const FAULT_TEXT: Record<SentenceFault, string> = {
-	svo: "it lacks a complete subject-verb-object structure (state the concrete subject, action/predicate and target/object; never use a bare file path as subject or object)",
+	svo: "it lacks a complete subject-verb-object structure (name a concrete actor/system as subject instead of vague placeholders like 'this option', state the action/predicate and target/object, and never use a file name, file path or path:line citation as subject or object)",
 	ungrounded:
 		"it states a factual claim without a verifiable source (cite the exact file:lines, evidence entry, command output or document source)",
 	distorted:

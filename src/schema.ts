@@ -68,19 +68,19 @@ const briefParamSchema = z
 			.string()
 			.min(1)
 			.describe(
-				"non-empty text in complete subject-verb-object sentences stating what exists now, keeping exact original wording and identifiers alongside plain explanations, and citing a verifiable source for every factual claim",
+				"non-empty text in complete subject-verb-object sentences stating what exists now (naming concrete actors/modules instead of file names as subjects), keeping exact original wording and identifiers alongside plain explanations, and citing a verifiable source for every factual claim",
 			),
 		what: z
 			.string()
 			.min(1)
 			.describe(
-				"non-empty text in complete subject-verb-object sentences naming the decision, preserving exact original terms alongside plain explanations, and stating why code, docs and conventions cannot decide it",
+				"non-empty text in complete subject-verb-object sentences naming who decides what, preserving exact original terms alongside plain explanations, and stating why code, docs and conventions cannot decide it",
 			),
 		how: z
 			.string()
 			.min(1)
 			.describe(
-				"non-empty text in complete subject-verb-object sentences stating what follows each answer and which constraint decides it, preserving exact original terms",
+				"non-empty text in complete subject-verb-object sentences naming what each actor or system does after each answer and which constraint decides it, preserving exact original terms",
 			),
 		diagram: z.string().min(1).describe("Mermaid source of a flowchart, sequence diagram or state diagram").optional(),
 		risks: z
@@ -107,19 +107,19 @@ const optionParamSchema = z
 			.string()
 			.min(1)
 			.describe(
-				"one non-empty line in complete subject-verb-object wording stating what the option gains and costs without dropping original terms",
+				"one non-empty line naming the concrete actor or system (not 'this option') with explicit subject, verb and object to state what choosing it gains and costs, preserving exact original terms",
 			),
 		holds_when: z
 			.string()
 			.min(1)
 			.describe(
-				"text in complete subject-verb-object wording stating the condition under which this option is right, preserving original terms",
+				"text naming the concrete actor (such as the team or system, not 'this option is right') who should choose this option and under what condition, preserving exact original terms",
 			)
 			.optional(),
 		cost: z
 			.string()
 			.min(1)
-			.describe("text in complete subject-verb-object wording stating what changes: files, migrations, time")
+			.describe("text naming the concrete actor and changes (files, migrations, time) in complete subject-verb-object sentences")
 			.optional(),
 		demo_frames: z
 			.array(demoFrameParamSchema)
