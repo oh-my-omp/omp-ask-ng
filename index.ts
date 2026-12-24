@@ -11,11 +11,12 @@ import { openAdvisor } from "./src/afk-advisor.ts";
 import { sessionArbiter } from "./src/afk-arbiter.ts";
 import { type ForcedSolver, type ForcedSolverState, installForcedSolver } from "./src/afk-forced.ts";
 import { type AfkGoal, installAfkGoal } from "./src/afk-goal.ts";
-import { loadAskBundle, renderAskPrompt } from "./src/afk-prompt.ts";
+import { type AskBundle, loadAskBundle, renderAskPrompt } from "./src/afk-prompt.ts";
 import { AfkHumanRequired, type Discussion, proxyAsk } from "./src/afk-proxy.ts";
 import { type AwayPolicy, type Route, routeOf } from "./src/afk-route.ts";
 import { solveAsk, solverLabel } from "./src/afk-solver.ts";
 import { subagentAnswer } from "./src/afk-subagent.ts";
+import type { ResolvedEvidence } from "./src/brief.ts";
 import { DESCRIPTION, docTopics, registerAskTopics } from "./src/description.ts";
 import { errorText } from "./src/errors.ts";
 import { compileForm } from "./src/form.ts";
@@ -58,6 +59,7 @@ function screen(
 	backends: AskBackends,
 	ctx: ExtensionContext,
 	questions: readonly AskQuestion[],
+	evidence: readonly (readonly ResolvedEvidence[])[],
 	signal: AbortSignal | undefined,
 ): Promise<Gate> {
 	return gateUnlessRetry(ctx.sessionManager.getBranch(), async () => {
@@ -71,7 +73,7 @@ function screen(
 		}
 		if (!enabled) return { kind: "pass" };
 		const judge = backends.judge(ctx);
-		return judge === undefined ? { kind: "pass" } : readabilityGate(judge, questions, signal, warn);
+		return judge === undefined ? { kind: "pass" } : readabilityGate(judge, questions, evidence, signal, warn);
 	});
 }
 
@@ -92,13 +94,13 @@ async function solverAsk(
 	ctx: ExtensionContext,
 	route: SolverRoute,
 	askId: string,
-	questions: readonly AskQuestion[],
+	bundle: AskBundle,
 	signal: AbortSignal | undefined,
 	onUpdate: AgentToolUpdateCallback<AskDetails> | undefined,
 ): Promise<AgentToolResult<AskDetails>> {
 	const label = solverLabel(route.endpoint.base);
 	const objective = route.goal === undefined ? undefined : afk.objective(ctx, route.goal);
-	const prompt = await renderAskPrompt(await loadAskBundle(questions, ctx.cwd), { cwd: ctx.cwd, objective });
+	const prompt = await renderAskPrompt(bundle, { cwd: ctx.cwd, objective });
 	const solved = await solveAsk(
 		route.endpoint,
 		{ sessionId: ctx.sessionManager.getSessionId(), askId, cwd: ctx.cwd, objective, prompt },
@@ -106,7 +108,8 @@ async function solverAsk(
 	);
 	switch (solved.kind) {
 		case "answered":
-			if (route.goal !== undefined && afk.active(ctx) === route.goal) afk.record(ctx, route.goal, questions, "solver", solved.answer);
+			if (route.goal !== undefined && afk.active(ctx) === route.goal)
+				afk.record(ctx, route.goal, bundle.questions, "solver", solved.answer);
 			return automaticResult("solver", automaticText(`AFK solver answer from ${label}.`, solved.answer));
 		case "cancelled":
 			return automaticError("solver", notAnswered(`The AFK solver ${label} cancelled this ask.`, solved.reason));
@@ -120,10 +123,10 @@ async function subagentAsk(
 	afk: AfkGoal,
 	ctx: ExtensionContext,
 	goal: string,
-	questions: readonly AskQuestion[],
+	bundle: AskBundle,
 	signal: AbortSignal | undefined,
 ): Promise<AgentToolResult<AskDetails>> {
-	const prompt = await renderAskPrompt(await loadAskBundle(questions, ctx.cwd), { cwd: ctx.cwd, objective: afk.objective(ctx, goal) });
+	const prompt = await renderAskPrompt(bundle, { cwd: ctx.cwd, objective: afk.objective(ctx, goal) });
 	let answer: string;
 	try {
 		answer = await backends.subagent(ctx, prompt, signal);
@@ -133,7 +136,7 @@ async function subagentAsk(
 		return automaticError("subagent", notAnswered("The read-only AFK subagent failed.", errorText(error)));
 	}
 	if (afk.active(ctx) !== goal) throw new ToolAbortError("AFK goal ended while the subagent was answering");
-	afk.record(ctx, goal, questions, "subagent", answer);
+	afk.record(ctx, goal, bundle.questions, "subagent", answer);
 	return automaticResult("subagent", automaticText("AFK read-only subagent reply.", answer));
 }
 
@@ -174,6 +177,17 @@ async function ask(
 	}
 }
 
+function sliceBundle(bundle: AskBundle, indices: readonly number[]): AskBundle {
+	return {
+		questions: indices.flatMap((index) => {
+			const question = bundle.questions[index];
+			return question === undefined ? [] : [question];
+		}),
+		evidence: indices.map((index) => bundle.evidence[index] ?? []),
+		demos: indices.map((index) => bundle.demos[index] ?? { options: [] }),
+	};
+}
+
 async function routeAsk(
 	backends: AskBackends,
 	afk: AfkGoal,
@@ -189,18 +203,38 @@ async function routeAsk(
 	const questions = checked.questions;
 	const route = await routeOf(forced, afk.active(ctx), ctx);
 	signal?.throwIfAborted();
+	if (route.kind === "refused") {
+		return automaticError("solver", notAnswered("This ask was not sent to an AFK solver.", route.message));
+	}
+	if ((route.kind === "human" || route.kind === "away") && ctx.invokeTool === undefined) {
+		return rejectedResult(["ask needs an interactive session, and this session cannot prompt the user"]);
+	}
+	if (route.kind === "subagent" && afk.active(ctx) !== route.goal) {
+		throw new ToolAbortError("AFK goal is no longer active");
+	}
+	const bundle = await loadAskBundle(questions, ctx.cwd);
+	signal?.throwIfAborted();
+	const gate = await screen(backends, ctx, questions, bundle.evidence, signal);
+	switch (gate.kind) {
+		case "pass":
+			break;
+		case "reject":
+			return rejectedResult(gate.problems);
+		case "cancelled":
+			if (signal?.reason instanceof ToolAbortError) throw signal.reason;
+			throw new ToolAbortError("Ask input was cancelled");
+	}
+	signal?.throwIfAborted();
 	switch (route.kind) {
-		case "refused":
-			return automaticError("solver", notAnswered("This ask was not sent to an AFK solver.", route.message));
 		case "solver":
-			return solverAsk(afk, ctx, route, askId, questions, signal, onUpdate);
+			return solverAsk(afk, ctx, route, askId, bundle, signal, onUpdate);
 		case "subagent":
 			if (afk.active(ctx) !== route.goal) throw new ToolAbortError("AFK goal is no longer active");
-			return subagentAsk(backends, afk, ctx, route.goal, questions, signal);
+			return subagentAsk(backends, afk, ctx, route.goal, bundle, signal);
 		case "away":
-			return humanAsk(backends, afk, ctx, questions, route.away, signal, onUpdate);
+			return humanAsk(backends, afk, ctx, bundle, route.away, signal, onUpdate);
 		case "human":
-			return humanAsk(backends, afk, ctx, questions, undefined, signal, onUpdate);
+			return humanAsk(backends, afk, ctx, bundle, undefined, signal, onUpdate);
 	}
 }
 
@@ -208,7 +242,7 @@ async function humanAsk(
 	backends: AskBackends,
 	afk: AfkGoal,
 	ctx: ExtensionContext,
-	questions: readonly AskQuestion[],
+	bundle: AskBundle,
 	away: AwayPolicy | undefined,
 	signal: AbortSignal | undefined,
 	onUpdate: AgentToolUpdateCallback<AskDetails> | undefined,
@@ -216,17 +250,7 @@ async function humanAsk(
 	const invoke = ctx.invokeTool;
 	if (invoke === undefined) return rejectedResult(["ask needs an interactive session, and this session cannot prompt the user"]);
 
-	const gate = await screen(backends, ctx, questions, signal);
-	switch (gate.kind) {
-		case "pass":
-			break;
-		case "reject":
-			return rejectedResult(gate.problems);
-		case "cancelled":
-			throw new ToolAbortError("Ask input was cancelled");
-	}
-
-	let humanQuestions = questions;
+	let humanBundle = bundle;
 	let postponed: readonly AskQuestion[] = [];
 	if (away !== undefined) {
 		const token = away.goal;
@@ -234,23 +258,26 @@ async function humanAsk(
 		if (afk.active(ctx) !== token) throw new ToolAbortError("AFK goal is no longer active");
 		switch (away.policy) {
 			case "defer": {
-				const repeated: AskQuestion[] = [];
+				const repeatedIndices: number[] = [];
 				const first: AskQuestion[] = [];
-				for (const question of questions) (afk.deferred(ctx, token, question) ? repeated : first).push(question);
+				bundle.questions.forEach((question, index) => {
+					if (afk.deferred(ctx, token, question)) repeatedIndices.push(index);
+					else first.push(question);
+				});
 				if (first.length > 0) {
 					afk.record(ctx, token, first, "defer", "");
-					if (repeated.length === 0) return automaticResult("defer", deferredText(first));
-					humanQuestions = repeated;
+					if (repeatedIndices.length === 0) return automaticResult("defer", deferredText(first));
+					humanBundle = sliceBundle(bundle, repeatedIndices);
 					postponed = first;
 				}
 				break;
 			}
 			case "proxy":
 				try {
-					const text = await proxyAsk(ctx, backends, questions, signal);
+					const text = await proxyAsk(ctx, backends, bundle.questions, signal);
 					signal?.throwIfAborted();
 					if (afk.active(ctx) !== token) throw new ToolAbortError("AFK goal ended during discussion");
-					afk.record(ctx, token, questions, "proxy", text);
+					afk.record(ctx, token, bundle.questions, "proxy", text);
 					return automaticResult("proxy", text);
 				} catch (error) {
 					signal?.throwIfAborted();
@@ -262,10 +289,9 @@ async function humanAsk(
 		}
 	}
 
-	const bundle = await loadAskBundle(humanQuestions, ctx.cwd);
-	const html = compileForm(humanQuestions, bundle.evidence, bundle.demos);
+	const html = compileForm(humanBundle.questions, humanBundle.evidence, humanBundle.demos);
 	const result = await invoke<AskToolDetails>({ html }, { signal, onUpdate });
-	const human = answeredResult(humanQuestions, labelMap(html), result);
+	const human = answeredResult(humanBundle.questions, labelMap(html), result);
 	if (postponed.length === 0) return human;
 	return { ...human, content: [...human.content, { type: "text", text: deferredText(postponed) }] };
 }

@@ -32,7 +32,7 @@ function numbered(lines: readonly string[], start: number): string {
 }
 
 function evidenceHtml(entry: ResolvedEvidence): string {
-	const note = entry.note === undefined ? "" : ` — ${inline(entry.note)}`;
+	const note = entry.note === "" ? "" : ` — ${inline(entry.note)}`;
 	const head = (what: string) => `<p><strong>${escapeHtml(tr("Evidence", "证据"))}</strong> ${what}${note}</p>`;
 	switch (entry.kind) {
 		case "file":
