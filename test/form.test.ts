@@ -8,8 +8,8 @@ import { defaultFormData, fieldContexts, fieldQuestions, formAnswers } from "@oh
 import { type ChoiceField, parseHtmlForm, spansText } from "@oh-my-pi/pi-coding-agent/tools/html-form/parse";
 import type { ResolvedEvidence } from "../src/brief.ts";
 import { resolveDemos } from "../src/demo.ts";
-import { compileForm, RULE_OPTION_NO, RULE_OPTION_YES, ruleFieldMap } from "../src/form.ts";
-import { answeredResult, extractRuleSelections, labelMap } from "../src/result.ts";
+import { compileForm } from "../src/form.ts";
+import { answeredResult, labelMap } from "../src/result.ts";
 import type { AskQuestion } from "../src/schema.ts";
 
 const retry: AskQuestion = {
@@ -264,50 +264,5 @@ describe("answeredResult", () => {
 			},
 			{ type: "text", text: "[Image #1] notice" },
 		]);
-	});
-
-	it("adds one independent rule selector per question when enabled, extracts selected questions, and strips synthetic fields from answers", () => {
-		const html = compileForm([retry, cache], [evidence, []], [{ options: [] }, { options: [] }], { includeRuleOption: true });
-		const form = parseHtmlForm(html);
-		const ruleFields = ruleFieldMap([retry, cache]);
-		expect(form.sections).toHaveLength(2);
-		expect(form.fields.map((field) => field.name)).toEqual(["retry", ruleFields.get("retry")!, "cache", ruleFields.get("cache")!]);
-		expect(defaultFormData(form)).toEqual({
-			[ruleFields.get("retry")!]: RULE_OPTION_NO,
-			[ruleFields.get("cache")!]: RULE_OPTION_NO,
-		});
-		const retryRuleField = choice(html, ruleFields.get("retry")!);
-		expect(retryRuleField.select).toBe(true);
-		expect(retryRuleField.multi).toBe(false);
-		expect(retryRuleField.other).toBe(false);
-
-		const answers = formAnswers(form, {
-			retry: "Exponential backoff",
-			[ruleFields.get("retry")!]: RULE_OPTION_YES,
-			cache: "TTL 60s",
-			[ruleFields.get("cache")!]: RULE_OPTION_NO,
-		});
-		const labels = labelMap(html);
-		const { selectedIds, cleaned } = extractRuleSelections([retry, cache], labels, hostResult({ answers }), ruleFields);
-		expect(selectedIds).toEqual(["retry"]);
-		const finalResult = answeredResult([retry, cache], labels, cleaned);
-		expect(finalResult.content[0]).toEqual({
-			type: "text",
-			text: "User answers:\nretry: Exponential backoff\ncache: TTL 60s",
-		});
-		expect(finalResult.details?.answers.map((answer) => answer.name)).toEqual(["retry", "cache"]);
-	});
-
-	it("does not trigger rule promotion when the ask timed out", () => {
-		const html = compileForm([retry], [[]], [{ options: [] }], { includeRuleOption: true });
-		const form = parseHtmlForm(html);
-		const ruleFields = ruleFieldMap([retry]);
-		const answers = formAnswers(form, {
-			retry: "Exponential backoff",
-			[ruleFields.get("retry")!]: RULE_OPTION_YES,
-		});
-		const { selectedIds, cleaned } = extractRuleSelections([retry], labelMap(html), hostResult({ answers, timedOut: true }), ruleFields);
-		expect(selectedIds).toEqual([]);
-		expect(cleaned.details?.answers.map((answer) => answer.name)).toEqual(["retry"]);
 	});
 });
