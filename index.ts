@@ -19,31 +19,18 @@ import { subagentAnswer } from "./src/afk-subagent.ts";
 import type { ResolvedEvidence } from "./src/brief.ts";
 import { DESCRIPTION, docTopics, registerAskTopics } from "./src/description.ts";
 import { errorText } from "./src/errors.ts";
-import { compileForm, ruleFieldMap } from "./src/form.ts";
+import { compileForm } from "./src/form.ts";
 import { type Gate, gateUnlessRetry, type NoulJudge, readabilityGate } from "./src/readability.ts";
 import { renderAskResult } from "./src/render.ts";
-import {
-	type AskDetails,
-	answeredResult,
-	automaticError,
-	automaticResult,
-	extractRuleSelections,
-	labelMap,
-	rejectedResult,
-} from "./src/result.ts";
-import { createHostRuleEnvironment, type RulePromotionSeed, type RuleSessionEnvironment } from "./src/rule-agent.ts";
-import { RuleReviewManager } from "./src/rule-review.ts";
-import { renderRuleReviewCard } from "./src/rule-review-ui.ts";
+import { type AskDetails, answeredResult, automaticError, automaticResult, labelMap, rejectedResult } from "./src/result.ts";
 import { type AskParamsWire, type AskQuestion, parametersSchema, parseParams } from "./src/schema.ts";
 import { readReadabilityJudge } from "./src/settings.ts";
 import { withSkillAskRule } from "./src/skill-prompt.ts";
-import { ensureTernPlugin, isTernRuleEligible, ternNotice } from "./src/tern-setup.ts";
+import { ensureTernPlugin, ternNotice } from "./src/tern-setup.ts";
 
 export interface AskBackends extends Discussion {
 	judge(ctx: ExtensionContext): NoulJudge | undefined;
 	subagent(ctx: ExtensionContext, prompt: string, signal: AbortSignal | undefined): Promise<string>;
-	rulePromotionEnabled?(ctx: ExtensionContext): Promise<boolean> | boolean;
-	ruleEnvironment?(ctx: ExtensionContext): RuleSessionEnvironment | undefined;
 }
 
 function sessionJudge(ctx: ExtensionContext): NoulJudge | undefined {
@@ -66,19 +53,7 @@ function sessionJudge(ctx: ExtensionContext): NoulJudge | undefined {
 	return chain.primaryModel() === undefined ? undefined : chain;
 }
 
-async function defaultRulePromotionEnabled(ctx: ExtensionContext): Promise<boolean> {
-	if (ctx.agent.kind !== "main" || !ctx.hasUI) return false;
-	return isTernRuleEligible(await ensureTernPlugin());
-}
-
-const SESSION_BACKENDS: AskBackends = {
-	judge: sessionJudge,
-	openAdvisor,
-	openArbiter: sessionArbiter,
-	subagent: subagentAnswer,
-	rulePromotionEnabled: defaultRulePromotionEnabled,
-	ruleEnvironment: createHostRuleEnvironment,
-};
+const SESSION_BACKENDS: AskBackends = { judge: sessionJudge, openAdvisor, openArbiter: sessionArbiter, subagent: subagentAnswer };
 
 function screen(
 	backends: AskBackends,
@@ -169,47 +144,10 @@ function deferredText(questions: readonly AskQuestion[]): string {
 	return `AFK: The user has not seen or rejected these questions: ${questions.map((q) => q.id).join(", ")}. Do independent work first. If a decision is necessary, ask it again with the same decision id and options to open the user form. No answer or permission was given.`;
 }
 
-const RULE_REVIEW_WIDGET_KEY = "omp-ask-ng.rules";
-
-interface RuleReviewController {
-	enqueue(ctx: ExtensionContext, seeds: readonly RulePromotionSeed[], env: RuleSessionEnvironment): void;
-	dispose(): Promise<void>;
-}
-
-function createRuleReviewController(): RuleReviewController {
-	let ui: ExtensionContext["ui"] | undefined;
-	let manager: RuleReviewManager | undefined;
-	const ensureManager = (): RuleReviewManager => {
-		if (manager !== undefined) return manager;
-		const created = new RuleReviewManager({
-			mount: () => {
-				ui?.setWidget(RULE_REVIEW_WIDGET_KEY, () => renderRuleReviewCard(created), { placement: "aboveEditor" });
-			},
-			unmount: () => {
-				ui?.setWidget(RULE_REVIEW_WIDGET_KEY, undefined);
-			},
-			notify: (message, level) => ui?.notify(message, level),
-		});
-		manager = created;
-		return created;
-	};
-	return {
-		enqueue(ctx, seeds, env) {
-			ui = ctx.ui;
-			ensureManager().enqueue(seeds, env);
-		},
-		async dispose() {
-			if (manager !== undefined) await manager.disposeAll();
-		},
-	};
-}
-
 interface Routing {
 	readonly backends: AskBackends;
 	readonly afk: AfkGoal;
 	readonly forced: ForcedSolverState;
-	readonly rules: RuleReviewController;
-	nextRuleSeq(): number;
 }
 
 async function ask(
@@ -223,7 +161,7 @@ async function ask(
 	const steering = ctx.toolContext?.toolCall?.steeringSignal;
 	const forced = await routing.forced.current();
 	const unattended = forced.kind === "ready" || routing.afk.active(ctx) !== undefined;
-	if (steering === undefined || !unattended) return routeAsk(routing, forced, ctx, askId, params, signal, onUpdate);
+	if (steering === undefined || !unattended) return routeAsk(routing.backends, routing.afk, forced, ctx, askId, params, signal, onUpdate);
 	const user = new AbortController();
 	const onSteer = () => {
 		if (steering.reason === "user") user.abort(new ToolAbortError("Ask interrupted by message"));
@@ -233,7 +171,7 @@ async function ask(
 	try {
 		const until = signal ? AbortSignal.any([signal, user.signal]) : user.signal;
 		until.throwIfAborted();
-		return await routeAsk(routing, forced, ctx, askId, params, until, onUpdate);
+		return await routeAsk(routing.backends, routing.afk, forced, ctx, askId, params, until, onUpdate);
 	} finally {
 		steering.removeEventListener("abort", onSteer);
 	}
@@ -251,7 +189,8 @@ function sliceBundle(bundle: AskBundle, indices: readonly number[]): AskBundle {
 }
 
 async function routeAsk(
-	routing: Routing,
+	backends: AskBackends,
+	afk: AfkGoal,
 	forced: ForcedSolver,
 	ctx: ExtensionContext,
 	askId: string,
@@ -259,7 +198,6 @@ async function routeAsk(
 	signal: AbortSignal | undefined,
 	onUpdate: AgentToolUpdateCallback<AskDetails> | undefined,
 ): Promise<AgentToolResult<AskDetails>> {
-	const { backends, afk } = routing;
 	const checked = parseParams(params);
 	if (!checked.ok) return rejectedResult(checked.problems);
 	const questions = checked.questions;
@@ -294,49 +232,21 @@ async function routeAsk(
 			if (afk.active(ctx) !== route.goal) throw new ToolAbortError("AFK goal is no longer active");
 			return subagentAsk(backends, afk, ctx, route.goal, bundle, signal);
 		case "away":
-			return humanAsk(routing, ctx, bundle, route.away, signal, onUpdate);
+			return humanAsk(backends, afk, ctx, bundle, route.away, signal, onUpdate);
 		case "human":
-			return humanAsk(routing, ctx, bundle, undefined, signal, onUpdate);
+			return humanAsk(backends, afk, ctx, bundle, undefined, signal, onUpdate);
 	}
-}
-
-function buildPromotionSeeds(
-	routing: Routing,
-	bundle: AskBundle,
-	selectedIds: readonly string[],
-	details: AskToolDetails | undefined,
-): RulePromotionSeed[] {
-	const selectedSet = new Set(selectedIds);
-	const answerByName = new Map((details?.answers ?? []).map((entry) => [entry.name, entry.answer]));
-	const notesByName = new Map<string, { readonly option: string; readonly text: string }[]>();
-	for (const note of details?.notes ?? []) {
-		const bucket = notesByName.get(note.name) ?? [];
-		bucket.push({ option: note.option, text: note.text });
-		notesByName.set(note.name, bucket);
-	}
-	const seeds: RulePromotionSeed[] = [];
-	for (const [index, question] of bundle.questions.entries()) {
-		if (!selectedSet.has(question.id)) continue;
-		seeds.push({
-			id: `rule-${routing.nextRuleSeq()}`,
-			question,
-			evidence: bundle.evidence[index] ?? [],
-			userAnswer: answerByName.get(question.id)?.trim() || "(no answer)",
-			notes: notesByName.get(question.id) ?? [],
-		});
-	}
-	return seeds;
 }
 
 async function humanAsk(
-	routing: Routing,
+	backends: AskBackends,
+	afk: AfkGoal,
 	ctx: ExtensionContext,
 	bundle: AskBundle,
 	away: AwayPolicy | undefined,
 	signal: AbortSignal | undefined,
 	onUpdate: AgentToolUpdateCallback<AskDetails> | undefined,
 ): Promise<AgentToolResult<AskDetails>> {
-	const { backends, afk } = routing;
 	const invoke = ctx.invokeTool;
 	if (invoke === undefined) return rejectedResult(["ask needs an interactive session, and this session cannot prompt the user"]);
 
@@ -379,43 +289,16 @@ async function humanAsk(
 		}
 	}
 
-	const includeRuleOption = backends.rulePromotionEnabled === undefined ? false : await backends.rulePromotionEnabled(ctx);
-	signal?.throwIfAborted();
-	const html = compileForm(humanBundle.questions, humanBundle.evidence, humanBundle.demos, { includeRuleOption });
-	const ruleFields = includeRuleOption ? ruleFieldMap(humanBundle.questions) : new Map<string, string>();
+	const html = compileForm(humanBundle.questions, humanBundle.evidence, humanBundle.demos);
 	const result = await invoke<AskToolDetails>({ html }, { signal, onUpdate });
-	const labels = labelMap(html);
-	const { selectedIds, cleaned } = extractRuleSelections(humanBundle.questions, labels, result, ruleFields);
-	const human = answeredResult(humanBundle.questions, labels, cleaned);
-	if (selectedIds.length > 0) {
-		const env = backends.ruleEnvironment?.(ctx);
-		if (env !== undefined) {
-			routing.rules.enqueue(ctx, buildPromotionSeeds(routing, humanBundle, selectedIds, human.details), env);
-		} else {
-			ctx.ui.notify(tr("ask-ng: rule promotion requires an active local session.", "ask-ng: 规则提升需要本地主会话环境。"), "warning");
-		}
-	}
+	const human = answeredResult(humanBundle.questions, labelMap(html), result);
 	if (postponed.length === 0) return human;
 	return { ...human, content: [...human.content, { type: "text", text: deferredText(postponed) }] };
 }
 
 export function installAsk(pi: ExtensionAPI, backends: AskBackends): void {
 	registerAskTopics();
-	let ruleSeq = 0;
-	const rules = createRuleReviewController();
-	const routing: Routing = {
-		backends,
-		afk: installAfkGoal(pi),
-		forced: installForcedSolver(pi),
-		rules,
-		nextRuleSeq: () => ++ruleSeq,
-	};
-	pi.on("session_switch", async () => {
-		await rules.dispose();
-	});
-	pi.on("session_shutdown", async () => {
-		await rules.dispose();
-	});
+	const routing: Routing = { backends, afk: installAfkGoal(pi), forced: installForcedSolver(pi) };
 	const tool = {
 		name: "ask",
 		label: tr("Ask", "询问"),

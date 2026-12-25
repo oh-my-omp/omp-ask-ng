@@ -1,11 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { z } from "@oh-my-pi/omptype/zod";
-import { Reconciler } from "@oh-my-pi/pi-tui/native/reconcile";
-import { createSurface } from "@oh-my-pi/pi-tui/surface";
-import type { TspNode } from "@oh-my-pi/pi-wire";
-import { RuleReviewManager } from "../src/rule-review.ts";
-import { renderRuleReviewCard } from "../src/rule-review-ui.ts";
-import { compileRuleProposal } from "../src/rule-spec.ts";
 import { askPage, nativeAskSurface, type WireDocument, type WireNode, wireNodes } from "./ask-form-wire.ts";
 import { question } from "./harness.ts";
 import { readTernManifest, ternSource } from "./tern-plugin-files.ts";
@@ -21,89 +15,6 @@ const CHECKBOX_FORM =
 const lang = process.env.OMOMP_LANG;
 let radio: WireDocument;
 let checkbox: WireDocument;
-let ruleReview: WireNode;
-
-function placed(node: TspNode, index: Map<string, WireNode>): WireNode {
-	const copy: WireNode = { id: node.id, k: node.k, p: node.p, c: (node.c ?? []).map((child) => placed(child, index)) };
-	index.set(copy.id, copy);
-	return copy;
-}
-
-async function renderRuleReviewTree(): Promise<WireNode> {
-	const compiled = await compileRuleProposal(
-		{
-			location: "project",
-			kind: "always",
-			name: "keep-warm-cache",
-			description: "Keep the build cache warm across builds",
-			body: "Keep the warm dependency cache enabled.",
-			rationale: "Project-wide build invariant.",
-		},
-		{ cwd: "/tmp/project", agentDir: "/tmp/agent" },
-	);
-	if (!compiled.ok) throw new Error(compiled.error);
-	const manager = new RuleReviewManager({ mount: () => {}, unmount: () => {} });
-	const [item] = manager.enqueue(
-		[
-			{
-				id: "rule-1",
-				question: {
-					id: "cache",
-					question: "Keep warm cache?",
-					brief: { where: "Cache resets.", what: "Policy.", how: "Faster builds.", evidence: [] },
-					options: [
-						{ label: "Keep it", tradeoff: "Fast." },
-						{ label: "Clear it", tradeoff: "Clean." },
-					],
-				},
-				evidence: [],
-				userAnswer: "Keep it",
-				notes: [],
-			},
-		],
-		{
-			cwd: "/tmp/project",
-			agentDir: "/tmp/agent",
-			createAgent: async (_seed, callbacks) => ({
-				start: async () => {
-					callbacks.onProposal(compiled.proposal);
-					return "Proposed project always-apply rule.";
-				},
-				reply: async () => "Updated.",
-				abort: () => {},
-				dispose: async () => {},
-			}),
-		},
-	);
-	await Bun.sleep(10);
-	if (item === undefined) throw new Error("expected rule item");
-	const surface = createSurface(() => ({ dock: renderRuleReviewCard(manager) }));
-	const reconciler = new Reconciler(surface, "root", { cols: () => 120, rows: () => 40, hasFeature: () => true }, () => {});
-	try {
-		const index = new Map<string, WireNode>();
-		let dock: WireNode | undefined;
-		for (const op of reconciler.reconcile().ops) {
-			if (op[0] !== "add") continue;
-			const [, id, parent, before, node] = op;
-			const child = placed(node, index);
-			if (parent === "root") {
-				if (id === "dock") dock = child;
-				continue;
-			}
-			const owner = index.get(parent);
-			if (owner === undefined) continue;
-			const at = before === null ? -1 : owner.c.findIndex((sibling) => sibling.id === before);
-			if (at < 0) owner.c.push(child);
-			else owner.c.splice(at, 0, child);
-		}
-		if (dock === undefined) throw new Error("dock region missing");
-		return dock;
-	} finally {
-		reconciler.dispose();
-		surface.dispose();
-		await manager.disposeAll();
-	}
-}
 
 beforeAll(async () => {
 	process.env.OMOMP_LANG = "en";
@@ -128,7 +39,6 @@ beforeAll(async () => {
 	});
 	radio = nativeAskSurface([{ html }]);
 	checkbox = nativeAskSurface([{ html: CHECKBOX_FORM }]);
-	ruleReview = await renderRuleReviewTree();
 });
 
 afterAll(() => {
@@ -161,8 +71,8 @@ async function styledRoles(): Promise<string[]> {
 }
 
 describe("the stylesheet against the host's drawing of an ask", () => {
-	it("styles only roles drawn by the ask options or rule-review card", async () => {
-		const drawn = new Set([radio.main, checkbox.main, ruleReview].flatMap((root) => wireNodes(root).flatMap((node) => roleOf(node) ?? [])));
+	it("styles only roles the host draws for the options of a single-choice and a multi-choice question", async () => {
+		const drawn = new Set([radio, checkbox].flatMap((doc) => wireNodes(doc.main).flatMap((node) => roleOf(node) ?? [])));
 		expect((await styledRoles()).filter((role) => !drawn.has(role))).toEqual([]);
 	});
 

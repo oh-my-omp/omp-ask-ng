@@ -63,7 +63,6 @@ export interface HostSession {
 	readonly prompts: string[];
 	readonly forms: HumanForm[];
 	readonly errors: string[];
-	readonly widgets: Map<string, unknown>;
 	context(): ExtensionContext;
 	command(name: string, args: string): Promise<void>;
 	ask(params: AskParamsWire, call?: AskCall): Promise<AskOutcome>;
@@ -134,7 +133,6 @@ export async function openSession(
 	const prompts: string[] = [];
 	const forms: HumanForm[] = [];
 	const errors: string[] = [];
-	const widgets = new Map<string, unknown>();
 	let idle = true;
 	let goalState: GoalModeState | undefined;
 	let reported = JSON.stringify(INACTIVE);
@@ -240,10 +238,6 @@ export async function openSession(
 	ui.notify = (text, level) => {
 		notices.push({ level: level ?? "info", text });
 	};
-	ui.setWidget = (key, content) => {
-		if (content === undefined) widgets.delete(key);
-		else widgets.set(key, content);
-	};
 	runner.initialize(actions, contextActions, undefined, ui, "tui");
 
 	const toolContext = (toolCall: ToolCallContext | undefined): AgentToolContext => ({
@@ -345,7 +339,6 @@ export async function openSession(
 		prompts,
 		forms,
 		errors,
-		widgets,
 		context: () => runner.createContext(),
 		command: async (name, args) => {
 			const command = runner.getCommand(name);
