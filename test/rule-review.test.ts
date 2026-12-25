@@ -335,8 +335,11 @@ describe("ask integration with Tern rule promotion", () => {
 			const focusedFrame = reconciler.reconcile();
 			expect(focusedFrame.ops).toContainEqual(["focus", editorId]);
 
-			manager.editDraft("rule-1", { from: 0, to: 0, text: "请把规则改成全局", cursor: 8, len: 8 });
+			manager.editDraft("rule-1", { from: 0, to: 0, text: "请把规则改成全局", cursor: 8, len: 0 });
+			expect(manager.items()[0]?.draft()).toEqual({ text: "请把规则改成全局", cursor: 8 });
 			const afterEdit = reconciler.reconcile();
+			expect(afterEdit.ops).toContainEqual(["set", editorId, { cursor: 8 }]);
+			expect(afterEdit.ops).toContainEqual(["text", editorId, "append", "请把规则改成全局"]);
 			expect(afterEdit.ops.some((op) => op[0] === "focus" && op[1] === null)).toBe(false);
 			expect(reconciler.idOf(editorNode)).toBe(editorId);
 
