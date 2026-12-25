@@ -350,6 +350,20 @@ describe("ask integration with Tern rule promotion", () => {
 			const afterStreamAndSibling = reconciler.reconcile();
 			expect(afterStreamAndSibling.ops.some((op) => op[0] === "focus" && op[1] === null)).toBe(false);
 			expect(reconciler.idOf(editorNode)).toBe(editorId);
+
+			resolvers.get("rule-1")?.();
+			await Bun.sleep(10);
+			const afterInitialReply = reconciler.reconcile();
+			expect(afterInitialReply.ops.some((op) => op[0] === "reveal" && op[1].endsWith("/rule-1:m1") && op[2] === "end")).toBe(true);
+			expect(afterInitialReply.ops.some((op) => op[0] === "focus" && op[1] === null)).toBe(false);
+			expect(reconciler.idOf(editorNode)).toBe(editorId);
+
+			const sendDone = manager.send("rule-1");
+			await sendDone;
+			const afterFollowUp = reconciler.reconcile();
+			expect(afterFollowUp.ops.some((op) => op[0] === "reveal" && op[1].endsWith("/rule-1:m3") && op[2] === "end")).toBe(true);
+			expect(afterFollowUp.ops.some((op) => op[0] === "focus" && op[1] === null)).toBe(false);
+			expect(reconciler.idOf(editorNode)).toBe(editorId);
 		} finally {
 			reconciler.dispose();
 			surface.dispose();
