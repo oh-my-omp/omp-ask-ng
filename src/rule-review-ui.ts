@@ -141,14 +141,14 @@ function proposalSection(proposal: CompiledRuleProposal): JSXNode {
 	});
 }
 
-function chatMessageNode(message: RuleChatMessage, revealCount: number | undefined): JSXNode {
+function chatMessageNode(message: RuleChatMessage, isLatest: boolean): JSXNode {
 	const who = message.role === "user" ? tr("You", "你") : tr("Rule agent", "旁路代理");
 	const whoStyle = message.role === "user" ? "accent" : "strong";
 	return node("col", {
 		key: message.id,
 		role: "omp.ask.rules.msg",
 		gap: "xs",
-		...(revealCount === undefined ? {} : { reveal: { at: "end", n: revealCount } }),
+		...(isLatest ? { reveal: "end" } : {}),
 		children: [
 			node("text", { spans: [{ s: whoStyle, t: who }] }),
 			message.role === "assistant" ? node("md", { text: message.text }) : node("text", { wrap: "word", spans: [{ t: message.text }] }),
@@ -159,19 +159,18 @@ function chatMessageNode(message: RuleChatMessage, revealCount: number | undefin
 function chatSection(messages: readonly RuleChatMessage[], streaming: string): JSXNode | null {
 	const hasStream = streaming.trim().length > 0;
 	if (messages.length === 0 && !hasStream) return null;
-	const revealCount = messages.length + (hasStream ? 1 : 0);
 	return node("col", {
 		key: "chat",
 		role: "omp.ask.rules.chat",
 		gap: "sm",
 		children: [
-			...messages.map((message, index) => chatMessageNode(message, !hasStream && index === messages.length - 1 ? revealCount : undefined)),
+			...messages.map((message, index) => chatMessageNode(message, !hasStream && index === messages.length - 1)),
 			hasStream
 				? node("col", {
 						key: "streaming",
 						role: "omp.ask.rules.msg",
 						gap: "xs",
-						reveal: { at: "end", n: revealCount },
+						reveal: { at: "end", n: streaming.length },
 						children: [
 							node("text", { spans: [{ s: "strong", t: tr("Rule agent", "旁路代理") }] }),
 							node("md", { text: streaming, stream: true }),
