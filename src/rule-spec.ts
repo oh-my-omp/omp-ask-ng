@@ -248,14 +248,20 @@ export async function compileRuleProposal(input: RuleProposalInput, context: Com
 			rule.question !== undefined ? context.judge : undefined,
 		);
 		if (checked.repairedCondition) {
-			rule = buildRuleFromMarkdown(
-				sanitizedName,
-				checked.candidate.fileContent,
-				targetPath,
-				createSourceMeta("ask-ng-rule", targetPath, level),
-				{ ruleName: sanitizedName },
-			);
-			fileContent = checked.candidate.fileContent.endsWith("\n") ? checked.candidate.fileContent : `${checked.candidate.fileContent}\n`;
+			condition = trimList(checked.candidate.rule.condition);
+			fileContent = assembleRuleFile(sanitizedName, input, {
+				description,
+				globs,
+				agents,
+				condition,
+				astCondition,
+				question,
+				scope,
+				body,
+			});
+			rule = buildRuleFromMarkdown(sanitizedName, fileContent, targetPath, createSourceMeta("ask-ng-rule", targetPath, level), {
+				ruleName: sanitizedName,
+			});
 		}
 		if (checked.validation.matched) {
 			validation = { kind: "matched" };

@@ -288,14 +288,27 @@ describe("answeredResult", () => {
 			[ruleFields.get("cache")!]: RULE_OPTION_NO,
 		});
 		const labels = labelMap(html);
-		const { selectedIds, cleaned } = extractRuleSelections([retry, cache], labels, hostResult({ answers }), ruleFields);
+		const mixedNotes = [
+			{ name: "retry", question: retry.question, option: "Exponential backoff", value: "Exponential backoff", text: "cap retries at 5" },
+			{ name: ruleFields.get("retry")!, question: "Rule", option: RULE_OPTION_YES, value: RULE_OPTION_YES, text: "synthetic note" },
+		];
+		const { selectedIds, cleaned } = extractRuleSelections([retry, cache], labels, hostResult({ answers, notes: mixedNotes }), ruleFields);
 		expect(selectedIds).toEqual(["retry"]);
+		expect(cleaned.details?.notes).toEqual([
+			{ name: "retry", question: retry.question, option: "Exponential backoff", value: "Exponential backoff", text: "cap retries at 5" },
+		]);
 		const finalResult = answeredResult([retry, cache], labels, cleaned);
 		expect(finalResult.content[0]).toEqual({
 			type: "text",
-			text: "User answers:\nretry: Exponential backoff\ncache: TTL 60s",
+			text: "User answers:\nretry: Exponential backoff\ncache: TTL 60s\nOption notes:\n- retry: Exponential backoff — cap retries at 5",
 		});
 		expect(finalResult.details?.answers.map((answer) => answer.name)).toEqual(["retry", "cache"]);
+
+		const syntheticOnlyNotes = [
+			{ name: ruleFields.get("retry")!, question: "Rule", option: RULE_OPTION_YES, value: RULE_OPTION_YES, text: "only synthetic" },
+		];
+		const onlySynthetic = extractRuleSelections([retry, cache], labels, hostResult({ answers, notes: syntheticOnlyNotes }), ruleFields);
+		expect(onlySynthetic.cleaned.details?.notes).toBeUndefined();
 	});
 
 	it("does not trigger rule promotion when the ask timed out", () => {

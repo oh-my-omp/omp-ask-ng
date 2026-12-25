@@ -3,10 +3,13 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { KeyEvent } from "@oh-my-pi/pi-tui";
+import { Reconciler } from "@oh-my-pi/pi-tui/native/reconcile";
+import { createSurface } from "@oh-my-pi/pi-tui/surface";
 import { type AskBackends, installAsk } from "../index.ts";
 import { RULE_OPTION_NO, RULE_OPTION_YES, ruleFieldMap } from "../src/form.ts";
 import type { RuleAgentCallbacks, RuleAgentHandle, RulePromotionSeed, RuleSessionEnvironment } from "../src/rule-agent.ts";
 import { RuleReviewManager } from "../src/rule-review.ts";
+import { renderRuleReviewCard } from "../src/rule-review-ui.ts";
 import { compileRuleProposal, type RuleProposalInput } from "../src/rule-spec.ts";
 import { isTernRuleEligible } from "../src/tern-setup.ts";
 import { openSession, question } from "./harness.ts";
@@ -273,5 +276,81 @@ describe("ask integration with Tern rule promotion", () => {
 		await session.switchSession();
 		expect(session.widgets.has("omp-ask-ng.rules")).toBe(false);
 		expect(disposed).toHaveLength(2);
+	});
+
+	it("keeps the focused editor UiNode stable across draft edits, streaming updates, and sibling phase changes", async () => {
+		const cwd = await makeTempDir("ask-ng-focus-cwd-");
+		const agentDir = await makeTempDir("ask-ng-focus-agent-");
+		const callbacksById = new Map<string, RuleAgentCallbacks>();
+		const resolvers = new Map<string, () => void>();
+		const manager = new RuleReviewManager({ mount: () => {}, unmount: () => {} });
+		manager.enqueue(
+			[makeSeed("rule-1", "retry", "Retry policy", "Exponential backoff"), makeSeed("rule-2", "cache", "Cache policy", "TTL 60s")],
+			{
+				cwd,
+				agentDir,
+				createAgent: async (seed, callbacks) => {
+					callbacksById.set(seed.id, callbacks);
+					return {
+						start: async () => {
+							await new Promise<void>((resolve) => {
+								resolvers.set(seed.id, resolve);
+							});
+							return `Done ${seed.id}`;
+						},
+						reply: async () => "ok",
+						abort: () => {},
+						dispose: async () => {},
+					};
+				},
+			},
+		);
+
+		const surface = createSurface(() => ({ dock: renderRuleReviewCard(manager) }));
+		const reconciler = new Reconciler(surface, "root", { cols: () => 120, rows: () => 40, hasFeature: () => true }, () => {});
+		try {
+			await Bun.sleep(10);
+			const initial = reconciler.reconcile();
+			const findEditorId = (ops: typeof initial.ops): string | undefined => {
+				for (const op of ops) {
+					if (op[0] !== "add") continue;
+					const stack = [op[4]];
+					while (stack.length > 0) {
+						const cur = stack.pop();
+						if (cur === undefined) continue;
+						if (cur.k === "editor") return cur.id;
+						if (cur.c !== undefined) stack.push(...cur.c);
+					}
+				}
+				return undefined;
+			};
+			const editorId = findEditorId(initial.ops);
+			expect(editorId).toBeDefined();
+			if (editorId === undefined) throw new Error("expected editor id");
+			const editorNode = reconciler.resolve({ id: editorId })?.at(-1);
+			expect(editorNode).toBeDefined();
+			if (editorNode === undefined) throw new Error("expected editor node");
+			expect(reconciler.idOf(editorNode)).toBe(editorId);
+			surface.focus(editorNode);
+			const focusedFrame = reconciler.reconcile();
+			expect(focusedFrame.ops).toContainEqual(["focus", editorId]);
+
+			manager.editDraft("rule-1", { from: 0, to: 0, text: "请把规则改成全局", cursor: 8, len: 8 });
+			const afterEdit = reconciler.reconcile();
+			expect(afterEdit.ops.some((op) => op[0] === "focus" && op[1] === null)).toBe(false);
+			expect(reconciler.idOf(editorNode)).toBe(editorId);
+
+			callbacksById.get("rule-1")?.onTextDelta("正在起草规则…");
+			callbacksById.get("rule-1")?.onStatus("正在校验规则草案…");
+			resolvers.get("rule-2")?.();
+			await Bun.sleep(10);
+			const afterStreamAndSibling = reconciler.reconcile();
+			expect(afterStreamAndSibling.ops.some((op) => op[0] === "focus" && op[1] === null)).toBe(false);
+			expect(reconciler.idOf(editorNode)).toBe(editorId);
+		} finally {
+			reconciler.dispose();
+			surface.dispose();
+			await manager.disposeAll();
+		}
 	});
 });

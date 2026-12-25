@@ -108,8 +108,11 @@ describe("compileRuleProposal", () => {
 				kind: "ttsr",
 				name: "ts-no-any",
 				description: "Never use explicit any in TypeScript",
+				agents: ["main"],
 				condition: ["\\\\bany\\\\b"],
 				scope: ["tool:edit(*.ts)", "tool:write(*.ts)"],
+				interruptMode: "prose-only",
+				repeatMode: "after-gap",
 				body: "Replace `any` with `unknown`, a generic, or a concrete type.",
 				rationale: "Catches explicit any mid-stream across all TypeScript projects.",
 			},
@@ -118,8 +121,15 @@ describe("compileRuleProposal", () => {
 		expect(matched.ok).toBe(true);
 		if (!matched.ok) return;
 		expect(matched.proposal.validation).toEqual({ kind: "matched" });
+		expect(matched.proposal.input.condition).toEqual(["\\bany\\b"]);
 		expect(matched.proposal.rule.condition).toEqual(["\\bany\\b"]);
+		expect(matched.proposal.rule.agents).toEqual(["main"]);
+		expect(matched.proposal.rule.interruptMode).toBe("prose-only");
+		expect(matched.proposal.rule.repeatMode).toBe("after-gap");
 		expect(matched.proposal.fileContent).toContain('condition: "\\\\bany\\\\b"');
+		expect(matched.proposal.fileContent).toContain('agents: "main"');
+		expect(matched.proposal.fileContent).toContain("interruptMode: prose-only");
+		expect(matched.proposal.fileContent).toContain("repeatMode: after-gap");
 
 		const forward = await compileRuleProposal(
 			{
