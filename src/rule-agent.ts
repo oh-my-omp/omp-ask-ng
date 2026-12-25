@@ -13,6 +13,7 @@ import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manage
 import { TtsrToolInspector } from "@oh-my-pi/pi-coding-agent/session/ttsr-outputs";
 import { CONFIG_DIR_NAME, isRecord } from "@oh-my-pi/pi-utils";
 import { tr } from "../omomp-shared/i18n.ts";
+import { omompTool } from "../omomp-shared/tool-entry.ts";
 import { workspaceToolProblem } from "./afk-workspace.ts";
 import type { ResolvedEvidence } from "./brief.ts";
 import { errorText } from "./errors.ts";
@@ -272,7 +273,7 @@ function summarizeProposalReceipt(proposal: CompiledRuleProposal): string {
 	return lines.join("\n");
 }
 
-function createProposeRuleTool(
+export function createProposeRuleTool(
 	context: {
 		readonly cwd: string;
 		readonly agentDir: string;
@@ -284,8 +285,7 @@ function createProposeRuleTool(
 	return {
 		name: "propose_rule",
 		label: tr("Propose rule", "提交规则草案"),
-		description:
-			"Validate and present a standalone rule file proposal (.omp/rules/<name>.md or ~/.omp/agent/rules/<name>.md) for human review.",
+		description: "Validate and present a standalone rule file proposal for human review.",
 		parameters: ruleProposalSchema,
 		execute: async (_toolCallId, params) => {
 			callbacks.onStatus(tr("Validating rule proposal…", "正在校验规则草案…"));
@@ -371,7 +371,7 @@ export function createHostRuleEnvironment(ctx: ExtensionContext): RuleSessionEnv
 				toolNames: ["read", "grep", "glob", "propose_rule"],
 				restrictToolNames: true,
 				allowRestrictedCustomTools: true,
-				customTools: [proposeTool],
+				customTools: [omompTool(proposeTool)],
 				preloadedPreparedExtensions: [createReadGuard(roots)],
 				customSystemPrompt: RULE_AGENT_SYSTEM_PROMPT,
 			});

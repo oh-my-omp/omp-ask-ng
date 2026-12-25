@@ -3,7 +3,9 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { TtsrManager, type TtsrOutput } from "@oh-my-pi/pi-coding-agent/export/ttsr";
-import { compileRuleProposal, saveCompiledRule } from "../src/rule-spec.ts";
+import { omompTool } from "../omomp-shared/tool-entry.ts";
+import { createProposeRuleTool } from "../src/rule-agent.ts";
+import { type CompiledRuleProposal, compileRuleProposal, saveCompiledRule } from "../src/rule-spec.ts";
 
 let workDir = "";
 let agentDir = "";
@@ -213,5 +215,46 @@ describe("saveCompiledRule", () => {
 		expect(recompiled.ok).toBe(true);
 		if (!recompiled.ok) return;
 		expect(recompiled.proposal.existsOnDisk).toBe(true);
+	});
+});
+
+describe("createProposeRuleTool with omompTool", () => {
+	it("passes omompTool registration checks and strips empty optional fields before compiling", async () => {
+		let received: CompiledRuleProposal | undefined;
+		const wrapped = omompTool(
+			createProposeRuleTool(
+				{ cwd: workDir, agentDir, assistantOutputs: [], judge: undefined },
+				{
+					onStatus() {},
+					onTextDelta() {},
+					onProposal(proposal) {
+						received = proposal;
+					},
+				},
+			),
+		);
+		const result = await wrapped.execute(
+			"call-1",
+			{
+				location: "project",
+				kind: "rulebook",
+				name: "bun-test-only",
+				description: "Use bun test for unit tests",
+				globs: [],
+				agents: [],
+				condition: [],
+				astCondition: [],
+				question: "   ",
+				scope: [],
+				body: "Run tests with bun test.",
+				rationale: "Applies to this repo.",
+			} as never,
+			undefined,
+			undefined,
+			{} as never,
+		);
+		expect(result.isError).toBeUndefined();
+		expect(received?.sanitizedName).toBe("bun-test-only");
+		expect(received?.input.kind).toBe("rulebook");
 	});
 });
