@@ -1,8 +1,7 @@
 import { realpath } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { nativeRendering } from "@oh-my-pi/pi-tui";
 import { tr } from "../omomp-shared/i18n.ts";
-import { findTern, readPluginManifest, type TernPluginCli, type TernPluginStatus } from "../omomp-shared/tern-plugin.ts";
+import { findTern, readPluginManifest, type TernPluginCli } from "../omomp-shared/tern-plugin.ts";
 import { errorText } from "./errors.ts";
 
 const TERN_PLUGIN_DIR = resolve(import.meta.dir, "../tern");
@@ -14,31 +13,16 @@ export type TernPluginState =
 	| { readonly kind: "reloaded"; readonly from: string | null; readonly to: string }
 	| { readonly kind: "failed"; readonly detail: string };
 
-type LoadedPlugin = { readonly version: string | null; readonly status?: TernPluginStatus } | { readonly detail: string };
-
 async function linkedDir(pluginsDir: string): Promise<string | null> {
 	const file = Bun.file(join(pluginsDir, `${TERN_PLUGIN_ID}.path`));
 	if (!(await file.exists())) return null;
 	return (await file.text()).trim();
 }
 
-async function loadedVersion(cli: TernPluginCli): Promise<LoadedPlugin> {
+async function loadedVersion(cli: TernPluginCli): Promise<{ readonly version: string | null } | { readonly detail: string }> {
 	const listed = await cli.list();
 	if (!listed.ok) return { detail: `tern plugin list: ${listed.error.message}` };
-	const plugin = listed.value.find((candidate) => candidate.id === TERN_PLUGIN_ID);
-	if (plugin === undefined) return { version: null };
-	return { version: plugin.version, status: plugin.status };
-}
-
-function isReadyVersion(loaded: Exclude<LoadedPlugin, { readonly detail: string }>, version: string): boolean {
-	return loaded.version === version && loaded.status?.kind === "ready";
-}
-
-function unloadedReason(loaded: Exclude<LoadedPlugin, { readonly detail: string }>, version: string): string {
-	if (loaded.version === null) return `Tern runs no ${TERN_PLUGIN_ID} plugin, the package has ${version}`;
-	if (loaded.status?.kind === "disabled") return `Tern plugin ${TERN_PLUGIN_ID} (${loaded.version}) is disabled`;
-	if (loaded.status?.kind === "failed") return `Tern plugin ${TERN_PLUGIN_ID} (${loaded.version}) failed: ${loaded.status.detail}`;
-	return `Tern runs ${loaded.version}, the package has ${version}`;
+	return { version: listed.value.find((plugin) => plugin.id === TERN_PLUGIN_ID)?.version ?? null };
 }
 
 async function relink(cli: TernPluginCli, wanted: string): Promise<string | null> {
@@ -69,12 +53,12 @@ async function setup(): Promise<TernPluginState> {
 
 	const before = await loadedVersion(cli);
 	if ("detail" in before) return { kind: "failed", detail: before.detail };
-	if (isReadyVersion(before, version)) return { kind: "current", version };
+	if (before.version === version) return { kind: "current", version };
 	const reload = await cli.reload(TERN_PLUGIN_ID);
 	const after = await loadedVersion(cli);
-	if (!("detail" in after) && isReadyVersion(after, version)) return { kind: "reloaded", from: before.version, to: version };
+	if ("version" in after && after.version === version) return { kind: "reloaded", from: before.version, to: version };
 	const detail = [
-		"detail" in after ? after.detail : unloadedReason(after, version),
+		"detail" in after ? after.detail : `Tern runs ${after.version ?? "no omp-ask-ng plugin"}, the package has ${version}`,
 		reload.ok ? "" : `tern plugin reload: ${reload.error.message}`,
 	]
 		.filter(Boolean)
@@ -87,22 +71,6 @@ let done: Promise<TernPluginState> | undefined;
 export function ensureTernPlugin(): Promise<TernPluginState> {
 	done ??= setup().catch((error: unknown) => ({ kind: "failed" as const, detail: errorText(error) }));
 	return done;
-}
-
-export function isTernPaneEnv(env: NodeJS.ProcessEnv = process.env): boolean {
-	const socketPath = env.TERN_PANE_SOCKET?.trim();
-	const pane = env.TERN_PANE?.trim();
-	if (!socketPath || !pane || !/^\d+$/.test(pane)) return false;
-	return Number.isSafeInteger(Number(pane));
-}
-
-export function isTernRuleEligible(
-	state: TernPluginState,
-	options: { readonly env?: NodeJS.ProcessEnv; readonly native?: boolean } = {},
-): boolean {
-	if (state.kind !== "current" && state.kind !== "reloaded") return false;
-	if (!isTernPaneEnv(options.env)) return false;
-	return options.native ?? nativeRendering();
 }
 
 export function ternNotice(state: TernPluginState): { readonly text: string; readonly level: "info" | "warning" } | null {

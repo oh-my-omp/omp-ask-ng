@@ -1,25 +1,17 @@
 import { describe, expect, test } from "bun:test";
 import { Agent } from "@oh-my-pi/pi-agent-core";
 import * as piAi from "@oh-my-pi/pi-ai";
-import * as codingAgent from "@oh-my-pi/pi-coding-agent";
-import * as capability from "@oh-my-pi/pi-coding-agent/capability";
-import * as capabilityRule from "@oh-my-pi/pi-coding-agent/capability/rule";
 import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
 import * as modelResolver from "@oh-my-pi/pi-coding-agent/config/model-resolver";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import * as discoveryHelpers from "@oh-my-pi/pi-coding-agent/discovery/helpers";
-import * as exportTtsr from "@oh-my-pi/pi-coding-agent/export/ttsr";
 import * as pluginLoader from "@oh-my-pi/pi-coding-agent/extensibility/plugins/loader";
 import * as judgment from "@oh-my-pi/pi-coding-agent/judgment";
-import * as omfgRule from "@oh-my-pi/pi-coding-agent/modes/controllers/omfg-rule";
 import * as agentLifecycle from "@oh-my-pi/pi-coding-agent/registry/agent-lifecycle";
 import * as agentRegistry from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
 import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
 import * as sessionHandle from "@oh-my-pi/pi-coding-agent/session/agent-session-handle";
 import { CostGate } from "@oh-my-pi/pi-coding-agent/session/cost-gate";
-import * as sessionManager from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import * as transcriptMessages from "@oh-my-pi/pi-coding-agent/session/transcript/messages";
-import * as ttsrOutputs from "@oh-my-pi/pi-coding-agent/session/ttsr-outputs";
 import * as taskDiscovery from "@oh-my-pi/pi-coding-agent/task/discovery";
 import * as taskExecutor from "@oh-my-pi/pi-coding-agent/task/executor";
 import * as taskSettings from "@oh-my-pi/pi-coding-agent/task/settings";
@@ -103,32 +95,9 @@ describe("host modules and singletons the plugin reaches past the extension API"
 			...gaps("pi-coding-agent/tools/html-form/data", htmlFormData, { OTHER_LABEL: "string" }),
 			...gaps("pi-coding-agent/tools/html-form/parse", htmlFormParse, { parseHtmlForm: "function", spansText: "function" }),
 			...gaps("pi-coding-agent/session/transcript/messages", transcriptMessages, { SKILL_PROMPT_MESSAGE_TYPE: "string" }),
-			...gaps("pi-tui", piTui, {
-				batch: "function",
-				jsx: "function",
-				nativeRendering: "function",
-				signal: "function",
-				untrack: "function",
-			}),
+			...gaps("pi-tui", piTui, { jsx: "function", nativeRendering: "function" }),
 			...gaps("pi-tui/text/width", textWidth, { replaceTabs: "function" }),
 			...gaps("pi-utils/mermaid-ascii", mermaidAscii, { renderMermaidAsciiSafe: "function" }),
-		]).toEqual([]);
-	});
-
-	test("rule promotion compiler, TTSR validation and side-channel sessions (rule-spec.ts, rule-agent.ts)", () => {
-		expect([
-			...gaps("pi-coding-agent", codingAgent, { createAgentSession: "function" }),
-			...gaps("pi-coding-agent/capability", capability, { invalidate: "function" }),
-			...gaps("pi-coding-agent/capability/rule", capabilityRule, { compileRuleCondition: "function" }),
-			...gaps("pi-coding-agent/discovery/helpers", discoveryHelpers, { buildRuleFromMarkdown: "function", createSourceMeta: "function" }),
-			...gaps("pi-coding-agent/export/ttsr", exportTtsr, { TtsrManager: "function" }),
-			...gaps("pi-coding-agent/modes/controllers/omfg-rule", omfgRule, {
-				historyOutputs: "function",
-				sanitizeRuleName: "function",
-				validateParsedRuleAgainstAssistantHistory: "function",
-			}),
-			...gaps("pi-coding-agent/session/session-manager", sessionManager, { SessionManager: "function" }),
-			...gaps("pi-coding-agent/session/ttsr-outputs", ttsrOutputs, { TtsrToolInspector: "function" }),
 		]).toEqual([]);
 	});
 });

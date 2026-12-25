@@ -117,40 +117,7 @@ function optionLabel(option: AskOption, recommended: boolean): string {
 	return [name, ...lines.map((line) => `<em>${escapeHtml(line)}</em>`)].join("<br>");
 }
 
-export const RULE_OPTION_NO = "no";
-export const RULE_OPTION_YES = "yes";
-
-const RULE_FIELD_PREFIX = "__omp_ask_ng_rule__:";
-
-export interface CompileFormOptions {
-	readonly includeRuleOption?: boolean;
-}
-
-export function ruleFieldMap(questions: readonly AskQuestion[]): ReadonlyMap<string, string> {
-	const used = new Set(questions.map((question) => question.id));
-	const fields = new Map<string, string>();
-	for (const question of questions) {
-		let candidate = `${RULE_FIELD_PREFIX}${question.id}`;
-		while (used.has(candidate)) candidate = `${candidate}_`;
-		used.add(candidate);
-		fields.set(question.id, candidate);
-	}
-	return fields;
-}
-
-function ruleSelectHtml(fieldName: string): string {
-	const label = escapeHtml(tr("Rule", "规则"));
-	const noLabel = escapeHtml(tr("Answer only", "仅本次回答"));
-	const yesLabel = escapeHtml(tr("Add rule", "增加规则"));
-	return `<label>${label}<select name="${escapeHtml(fieldName)}"><option value="${RULE_OPTION_NO}" selected>${noLabel}</option><option value="${RULE_OPTION_YES}">${yesLabel}</option></select></label>`;
-}
-
-function questionHtml(
-	question: AskQuestion,
-	evidence: readonly ResolvedEvidence[],
-	demos: QuestionDemos,
-	ruleField: string | undefined,
-): string {
+function questionHtml(question: AskQuestion, evidence: readonly ResolvedEvidence[], demos: QuestionDemos): string {
 	const { brief } = question;
 	const name = escapeHtml(question.id);
 	const blocks: string[] = [];
@@ -174,7 +141,6 @@ function questionHtml(
 			`<label><input type="radio" name="${name}" value="${escapeHtml(option.label)}">${optionLabel(option, index === question.recommended)}</label>`,
 		);
 	}
-	if (ruleField !== undefined) blocks.push(ruleSelectHtml(ruleField));
 	return `<fieldset>${blocks.join("\n")}</fieldset>`;
 }
 
@@ -182,11 +148,7 @@ export function compileForm(
 	questions: readonly AskQuestion[],
 	evidence: readonly (readonly ResolvedEvidence[])[],
 	demos: readonly QuestionDemos[],
-	options: CompileFormOptions = {},
 ): string {
-	const ruleFields = options.includeRuleOption === true ? ruleFieldMap(questions) : undefined;
-	const sections = questions.map((question, index) =>
-		questionHtml(question, evidence[index] ?? [], demos[index] ?? { options: [] }, ruleFields?.get(question.id)),
-	);
+	const sections = questions.map((question, index) => questionHtml(question, evidence[index] ?? [], demos[index] ?? { options: [] }));
 	return `<form>\n${sections.join("\n")}\n</form>`;
 }
