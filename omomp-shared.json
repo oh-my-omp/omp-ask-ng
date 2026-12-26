@@ -6,6 +6,10 @@
 		"host-stub.ts",
 		"i18n.ts",
 		"internal-url.ts",
+		"model-policy.ts",
+		"shared-agent.ts",
+		"shared-judge.ts",
+		"shared-llm.ts",
 		"tern-plugin.ts",
 		"tool-entry.ts",
 		"ui-e2e.ts"

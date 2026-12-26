@@ -1,11 +1,9 @@
 import type { AgentToolResult, AgentToolUpdateCallback } from "@oh-my-pi/pi-agent-core";
 import type { AskToolDetails, ExtensionAPI, ExtensionContext, ToolDefinition } from "@oh-my-pi/pi-coding-agent";
-import { journalJudgmentUsage, resolveJudge, sharedJudgmentCache } from "@oh-my-pi/pi-coding-agent/judgment";
-import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import { isLocalAgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session-handle";
 import type {} from "@oh-my-pi/pi-coding-agent/tools/context";
 import { ToolAbortError } from "@oh-my-pi/pi-coding-agent/tools/tool-errors";
 import { tr } from "./omomp-shared/i18n.ts";
+import { openSharedJudge } from "./omomp-shared/shared-judge.ts";
 import { omompTool } from "./omomp-shared/tool-entry.ts";
 import { openAdvisor } from "./src/afk-advisor.ts";
 import { sessionArbiter } from "./src/afk-arbiter.ts";
@@ -47,23 +45,8 @@ export interface AskBackends extends Discussion {
 }
 
 function sessionJudge(ctx: ExtensionContext): NoulJudge | undefined {
-	const session = AgentRegistry.global()
-		.list()
-		.find((ref) => ref.session != null && isLocalAgentSession(ref.session) && ref.session.sessionManager === ctx.sessionManager)?.session;
-	if (session == null || !isLocalAgentSession(session)) return undefined;
-	const chain = resolveJudge({
-		settings: session.settings,
-		registry: session.modelRegistry,
-		sessionModel: session.model,
-		sessionId: session.sessionId,
-		metadataResolver: (provider) => session.agent.metadataForProvider(provider),
-		purpose: "ask-readability",
-		onUsage: journalJudgmentUsage(session.sessionManager),
-		telemetry: session.agent.telemetry,
-		cache: sharedJudgmentCache(),
-		costGate: session.costGate,
-	});
-	return chain.primaryModel() === undefined ? undefined : chain;
+	const opened = openSharedJudge(ctx, { purpose: "ask-readability", fallbackToSmol: true, includeSessionFallback: true });
+	return opened.kind === "ready" ? opened.judge : undefined;
 }
 
 async function defaultRulePromotionEnabled(ctx: ExtensionContext): Promise<boolean> {

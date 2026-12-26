@@ -6,13 +6,13 @@ import * as capability from "@oh-my-pi/pi-coding-agent/capability";
 import * as capabilityRule from "@oh-my-pi/pi-coding-agent/capability/rule";
 import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
 import * as modelResolver from "@oh-my-pi/pi-coding-agent/config/model-resolver";
+import * as modelRoles from "@oh-my-pi/pi-coding-agent/config/model-roles";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import * as discoveryHelpers from "@oh-my-pi/pi-coding-agent/discovery/helpers";
 import * as exportTtsr from "@oh-my-pi/pi-coding-agent/export/ttsr";
 import * as pluginLoader from "@oh-my-pi/pi-coding-agent/extensibility/plugins/loader";
 import * as judgment from "@oh-my-pi/pi-coding-agent/judgment";
 import * as omfgRule from "@oh-my-pi/pi-coding-agent/modes/controllers/omfg-rule";
-import * as agentLifecycle from "@oh-my-pi/pi-coding-agent/registry/agent-lifecycle";
 import * as agentRegistry from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
 import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
 import * as sessionHandle from "@oh-my-pi/pi-coding-agent/session/agent-session-handle";
@@ -20,10 +20,6 @@ import { CostGate } from "@oh-my-pi/pi-coding-agent/session/cost-gate";
 import * as sessionManager from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import * as transcriptMessages from "@oh-my-pi/pi-coding-agent/session/transcript/messages";
 import * as ttsrOutputs from "@oh-my-pi/pi-coding-agent/session/ttsr-outputs";
-import * as taskDiscovery from "@oh-my-pi/pi-coding-agent/task/discovery";
-import * as taskExecutor from "@oh-my-pi/pi-coding-agent/task/executor";
-import * as taskSettings from "@oh-my-pi/pi-coding-agent/task/settings";
-import * as structuredSubagent from "@oh-my-pi/pi-coding-agent/task/structured-subagent";
 import * as htmlFormData from "@oh-my-pi/pi-coding-agent/tools/html-form/data";
 import * as htmlFormParse from "@oh-my-pi/pi-coding-agent/tools/html-form/parse";
 import * as toolErrors from "@oh-my-pi/pi-coding-agent/tools/tool-errors";
@@ -73,24 +69,15 @@ describe("host modules and singletons the plugin reaches past the extension API"
 		]).toEqual([]);
 	});
 
-	test("AFK advisor subagents (afk-advisor.ts)", () => {
+	test("AFK advisors and model policy (read-only-agent.ts, model-policy.ts)", () => {
 		expect([
-			...gaps("pi-coding-agent/registry/agent-lifecycle", agentLifecycle, { AgentLifecycleManager: "function" }),
-			...gaps("AgentLifecycleManager", agentLifecycle.AgentLifecycleManager, { global: "function" }),
-			...gaps("AgentLifecycleManager.global()", agentLifecycle.AgentLifecycleManager.global(), { release: "function" }),
-			...gaps("pi-coding-agent/task/executor", taskExecutor, {
-				runSubagentRunRequest: "function",
-				runSubagentFollowUpTurn: "function",
-				subagentRunRequest: "function",
-			}),
-			...gaps("pi-coding-agent/task/discovery", taskDiscovery, { discoverAgents: "function", getAgent: "function" }),
-			...gaps("pi-coding-agent/task/settings", taskSettings, { cfgTaskAgentModelOverrides: "object", cfgTaskDisabledAgents: "object" }),
-			...gaps("cfgTaskAgentModelOverrides", taskSettings.cfgTaskAgentModelOverrides, { get: "function" }),
-			...gaps("cfgTaskDisabledAgents", taskSettings.cfgTaskDisabledAgents, { get: "function" }),
-			...gaps("pi-coding-agent/task/structured-subagent", structuredSubagent, { renderSubagentUserPrompt: "function" }),
 			...gaps("pi-coding-agent/config/model-resolver", modelResolver, {
 				formatModelStringWithRouting: "function",
-				resolveAgentModelSelection: "function",
+				resolveRoleChain: "function",
+			}),
+			...gaps("pi-coding-agent/config/model-roles", modelRoles, {
+				MODEL_ROLE_IDS: "object",
+				roleCandidatePool: "function",
 			}),
 			...gaps("pi-utils", piUtils, { Snowflake: "object", isRecord: "function", parseImageMetadata: "function", sanitizeText: "function" }),
 			...gaps("Snowflake", piUtils.Snowflake, { next: "function" }),

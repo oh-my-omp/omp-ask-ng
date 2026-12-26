@@ -2,17 +2,16 @@ import { readdir, realpath } from "node:fs/promises";
 import path from "node:path";
 import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
 import type { AssistantMessage, Judge } from "@oh-my-pi/pi-ai";
-import { createAgentSession, type ExtensionContext, type ToolDefinition } from "@oh-my-pi/pi-coding-agent";
+import type { ExtensionContext, ToolDefinition } from "@oh-my-pi/pi-coding-agent";
 import type { TtsrOutput } from "@oh-my-pi/pi-coding-agent/export/ttsr";
 import type { ExtensionFactory, PreparedExtension } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
 import { historyOutputs } from "@oh-my-pi/pi-coding-agent/modes/controllers/omfg-rule";
-import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
 import type { AgentSession, AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { isLocalAgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session-handle";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import { TtsrToolInspector } from "@oh-my-pi/pi-coding-agent/session/ttsr-outputs";
 import { CONFIG_DIR_NAME, isRecord } from "@oh-my-pi/pi-utils";
 import { tr } from "../omomp-shared/i18n.ts";
+import { findLiveSession } from "../omomp-shared/model-policy.ts";
+import { openIsolatedAgent } from "../omomp-shared/shared-agent.ts";
 import { omompTool } from "../omomp-shared/tool-entry.ts";
 import { workspaceToolProblem } from "./afk-workspace.ts";
 import type { ResolvedEvidence } from "./brief.ts";
@@ -83,13 +82,7 @@ Workflow:
 5. Never claim you saved the file yourself; only the user saves the rule from the review dialog.`;
 
 export function findHostSession(ctx: ExtensionContext): AgentSession | undefined {
-	for (const ref of AgentRegistry.global().list()) {
-		const session = ref.session;
-		if (session != null && isLocalAgentSession(session) && session.sessionManager === ctx.sessionManager) {
-			return session;
-		}
-	}
-	return undefined;
+	return findLiveSession(ctx);
 }
 
 function messageText(message: AgentMessage): string {
@@ -346,36 +339,24 @@ export function createHostRuleEnvironment(ctx: ExtensionContext): RuleSessionEnv
 			]);
 			const roots = [cwdRoot, globalRulesRoot].filter((value): value is string => value !== undefined);
 			const proposeTool = createProposeRuleTool({ cwd, agentDir, assistantOutputs, judge }, callbacks);
-			const created = await createAgentSession({
+			const opened = await openIsolatedAgent(ctx, {
+				agentId: `ask-rule-${seed.id}`,
+				slot: { kind: "session" },
 				cwd,
 				agentDir,
 				settings: host.settings,
-				modelRegistry: host.modelRegistry,
-				model: host.model,
-				costGate: host.costGate,
-				sessionManager: SessionManager.inMemory(cwd),
-				bindProcessState: false,
-				agentRegistry: new AgentRegistry(),
-				cacheWarming: "off",
-				disableExtensionDiscovery: true,
-				enableMCP: false,
-				enableLsp: false,
-				enableIrc: false,
-				skipPythonPreflight: true,
-				skills: [],
-				rules: [],
-				contextFiles: [],
-				noContextFiles: true,
-				promptTemplates: [],
-				slashCommands: [],
+				systemPrompt: RULE_AGENT_SYSTEM_PROMPT,
 				toolNames: ["read", "grep", "glob", "propose_rule"],
-				restrictToolNames: true,
 				allowRestrictedCustomTools: true,
 				customTools: [omompTool(proposeTool)],
-				preloadedPreparedExtensions: [createReadGuard(roots)],
-				customSystemPrompt: RULE_AGENT_SYSTEM_PROMPT,
+				preparedExtensions: [createReadGuard(roots)],
+				isolatedRegistry: true,
+				noContextFiles: true,
 			});
-			const session = created.session;
+			if (opened.kind !== "ok") {
+				throw new Error(opened.kind === "no-model" ? "No session model is available for rule design." : opened.message);
+			}
+			const session = opened.agent.session;
 			const unsubscribe = session.subscribe((event) => handleSessionEvent(event, callbacks));
 			const initialPrompt = buildInitialPrompt(seed, { cwd, agentDir, projectRules, globalRules, excerpt });
 			let disposed = false;
