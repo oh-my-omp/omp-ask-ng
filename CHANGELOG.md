@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+### Breaking Changes
+
+- Required a non-empty `note` on every `evidence_files[]` and `evidence_quotes[]` entry explaining what the excerpt shows and how it supports the decision.
+
+### Added
+
+- Added a Tern-only per-question `Rule` selector (`Answer only` by default / `Add rule`) when running inside Tern's native omp view with the `omp-ask-ng` Tern plugin ready. Choosing `Add rule` returns the main agent's answers immediately without blocking it and launches an independent read-only side-channel agent per flagged question to design a standalone rule file (`<agentDir>/rules/<name>.md` or `.omp/rules/<name>.md`, supporting `alwaysApply`, `rulebook` and history-validated `TTSR`), presented in a vertical accordion review card above the composer with multi-turn revision, save (invalidating caches and live-registering TTSR rules) and dismiss controls.
+
+### Changed
+
+- Extended the readability check into a readability and provenance gate running after evidence loading on every non-refused `ask` call (both the user form and AFK `solver`, `subagent`, `defer` and `proxy` routes): it checks each sentence for complete subject-verb-object structure (`svo`, `path_svo`), verifiable grounding and original-wording fidelity (`ungrounded`, `distorted`), and each resolved evidence entry for readability, explanation and fidelity (`unreadable`, `explained`, `faithful`), removing symbol/term policing and raising the consecutive-rejection pass-through cap to 2.
+- Updated `help://ask/routing` and the `ask` parameter descriptions to require verbatim original wording and symbols, complete subject-verb-object sentences, verifiable sources for factual claims and required `note` explanations on evidence entries.
+- Updated the `omomp-shared` copies (`host-stub.ts`, `internal-url.ts`, `tool-entry.ts`) and host packages to omp 19.8.14.
+
 ## [0.6.2] - 2026-12-23
 
 ### Changed
