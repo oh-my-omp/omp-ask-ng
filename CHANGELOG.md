@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-26
+
 ### Changed
 
 - Migrated readability judge (`index.ts`), AFK arbiter (`src/afk-arbiter.ts`), AFK read-only advisors/subagent (`src/read-only-agent.ts`), and side-channel rule designer (`src/rule-agent.ts`) to `oh-my-omp/shared`'s unified `model-policy.ts`, `shared-judge.ts`, `shared-llm.ts`, and `shared-agent.ts` primitives, decoupling AFK advisors completely from external `discuss:*` predefined agent definitions and `task.*` agent override/disable settings ([#103](https://github.com/oh-my-omp/omp-ask-ng/issues/103)).
