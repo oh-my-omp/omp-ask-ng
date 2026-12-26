@@ -16,7 +16,7 @@ export interface TernApiStandIn extends Substitution {
 
 export const ASK_TRACE_BACKENDS: { readonly [K in keyof AskBackends]: Substitution } = {
 	judge: {
-		real: "sessionJudge in index.ts: the host's judge chain (resolveJudge) of the live session found in AgentRegistry",
+		real: "sessionJudge in index.ts: openSharedJudge(ctx, { purpose: 'ask-readability', fallbackToSmol: true, includeSessionFallback: true })",
 		standIn: "a pi-ai TextJudge in test/ask-trace.test.ts whose completion returns a scripted verdict",
 		blindSpots: [
 			"which model the host's judge chain picks, its fallbacks, its cost gate and the judgment cache",
@@ -26,30 +26,30 @@ export const ASK_TRACE_BACKENDS: { readonly [K in keyof AskBackends]: Substituti
 		seenIn: ["omp-session"],
 	},
 	openAdvisor: {
-		real: "openAdvisor in src/afk-advisor.ts: a discuss:steady or discuss:divergent read-only subagent run by the host's task executor",
+		real: "openAdvisor in src/afk-advisor.ts: an isolated read-only agent opened via shared-agent.ts with omp-ask-ng's steady/divergent stances and yield guard",
 		standIn: "a scripted report per side and round in test/ask-trace.test.ts",
 		blindSpots: [
-			"agent discovery and settings: the discuss:* definitions, task.disabledAgents and the model overrides for those agents",
-			"the host's task executor: the strict output schema, the yield receipt in extractedToolData, follow-up turns, the tool_call hooks of the preloaded guard, abort and release",
+			"model-policy advisor slot resolution (@omp-ask-ng override -> @advisor -> @slow -> session model)",
+			"openIsolatedAgent session lifecycle, custom yield tool, tool_call guard hooks, abort and dispose",
 			"the reports a real model writes against reportSchema",
 		],
 		seenIn: ["omp-session"],
 	},
 	openArbiter: {
-		real: "sessionArbiter in src/afk-arbiter.ts: the @omp-ask-ng role or the session model of the live session, called through completeSimple",
+		real: "sessionArbiter in src/afk-arbiter.ts: shared-llm.ts runSharedCompletion over model-policy's advisor slot (@omp-ask-ng override -> @advisor -> @slow -> session model)",
 		standIn: "a scripted ruling per attempt in test/ask-trace.test.ts",
 		blindSpots: [
 			"model role resolution and credentials of the live session",
-			"completeSimple's request, abort and reply handling for the chosen provider",
+			"runSharedCompletion's request, abort and reply handling for the chosen provider",
 			"the rulings a real model writes against the ruling schema",
 		],
 		seenIn: ["omp-session"],
 	},
 	subagent: {
-		real: "subagentAnswer in src/afk-subagent.ts: a read-only subagent run by the host's task executor",
+		real: "subagentAnswer in src/afk-subagent.ts: an isolated read-only agent opened via shared-agent.ts",
 		standIn: "a scripted answer in test/ask-trace.test.ts",
 		blindSpots: [
-			"the host's task executor running the read-only agent: the yield receipt, the tool_call hooks of the preloaded guard, abort and release",
+			"openIsolatedAgent running the read-only agent: custom yield tool, tool_call guard hooks, abort and dispose",
 			"the answers a real model writes",
 		],
 		seenIn: ["omp-session"],

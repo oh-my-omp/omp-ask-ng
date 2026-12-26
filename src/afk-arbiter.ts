@@ -1,9 +1,8 @@
 import { type ZodLikeIssue, z } from "@oh-my-pi/omptype/zod";
-import { completeSimple, type Model } from "@oh-my-pi/pi-ai";
 import type { ExtensionContext } from "@oh-my-pi/pi-coding-agent";
-import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
 import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { isLocalAgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session-handle";
+import { findLiveSession, modelLabel, resolveModelSlot } from "../omomp-shared/model-policy.ts";
+import { runSharedCompletion } from "../omomp-shared/shared-llm.ts";
 import type { Position } from "./afk-report.ts";
 import type { AskQuestion } from "./schema.ts";
 
@@ -62,28 +61,26 @@ const SYSTEM_PROMPT = [
 ].join("\n");
 
 function liveSession(ctx: ExtensionContext): AgentSession {
-	const session = AgentRegistry.global()
-		.list()
-		.find((ref) => ref.session != null && isLocalAgentSession(ref.session) && ref.session.sessionManager === ctx.sessionManager)?.session;
-	if (session == null || !isLocalAgentSession(session)) throw new Error("arbitration needs the live main session, which was not found");
+	const session = findLiveSession(ctx);
+	if (session === undefined) throw new Error("arbitration needs the live main session, which was not found");
 	return session;
 }
 
 export async function sessionArbiter(ctx: ExtensionContext, signal: AbortSignal): Promise<Arbiter> {
 	const session = liveSession(ctx);
-	const bound = session.settings.getModelRole(ROLE) !== undefined;
-	const model = bound ? ctx.models.resolve(`@${ROLE}`) : ctx.models.current();
-	if (model === undefined) {
+	const chosen = resolveModelSlot(ctx, { kind: "advisor", overrideRole: ROLE }, { settings: session.settings })[0];
+	if (chosen === undefined) {
+		const bound = session.settings.getModelRole(ROLE) !== undefined;
 		throw new Error(
-			bound ? `model role @${ROLE} is configured but resolves to no available model` : "no session model is available for arbitration",
+			bound ? `model role @${ROLE} is configured but resolves to no available model` : "no model is available for arbitration",
 		);
 	}
-	const name = `${model.provider}/${model.id}`;
-	const key = await ctx.modelRegistry.getApiKey(model, session.sessionId, { signal });
+	const name = modelLabel(chosen.model);
+	const key = await ctx.modelRegistry.getApiKey(chosen.model, session.sessionId, { signal });
 	if (!key) throw new Error(`no credentials for arbitration model ${name}`);
 	return {
-		label: bound ? `@${ROLE} (${name})` : `session model ${name}`,
-		rule: (prompt, ruleSignal) => requestRuling(ctx, session, model, prompt, ruleSignal),
+		label: chosen.role === "session" ? `session model ${name}` : `@${chosen.role} (${name})`,
+		rule: (prompt, ruleSignal) => requestRuling(ctx, session, name, prompt, ruleSignal),
 	};
 }
 
@@ -182,7 +179,7 @@ function check(cases: readonly Case[], reply: string): Checked {
 async function requestRuling(
 	ctx: ExtensionContext,
 	session: AgentSession,
-	model: Model,
+	modelSelector: string,
 	prompt: string,
 	signal: AbortSignal,
 ): Promise<string> {
@@ -190,20 +187,31 @@ async function requestRuling(
 	const gate = session.costGate;
 	const refusal = gate?.check();
 	if (refusal) throw new Error(refusal.message);
-	const response = await completeSimple(
-		model,
-		{ systemPrompt: [SYSTEM_PROMPT], messages: [{ role: "user", content: [{ type: "text", text: prompt }], timestamp: Date.now() }] },
-		{
-			apiKey: ctx.modelRegistry.resolver(model, session.sessionId),
-			signal,
-			disableReasoning: true,
-			maxTokens: Math.min(MAX_OUTPUT_TOKENS, model.maxTokens ?? MAX_OUTPUT_TOKENS),
-		},
-	);
-	gate?.record(response.usage.cost.total);
-	if (response.stopReason === "aborted") throw new Error("arbitration request was aborted");
-	if (response.stopReason === "error") throw new Error(response.errorMessage ?? "arbitration request failed");
-	return response.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("");
+	const result = await runSharedCompletion(ctx, {
+		slot: { kind: "advisor", explicitModel: `${modelSelector}:off` },
+		systemPrompt: SYSTEM_PROMPT,
+		prompt,
+		signal,
+		maxTokens: MAX_OUTPUT_TOKENS,
+		settings: session.settings,
+	});
+	switch (result.kind) {
+		case "ok":
+			return result.text;
+		case "cancelled":
+		case "deadline":
+			throw new Error("arbitration request was aborted");
+		case "no-model":
+			throw new Error(`arbitration model ${modelSelector} is no longer available`);
+		case "all-failed":
+			throw new Error(result.failures.map((f) => `${f.model}: ${f.reason}`).join("; ") || "arbitration request failed");
+		case "error":
+			throw new Error(result.error);
+		default: {
+			const unreachable: never = result;
+			return unreachable;
+		}
+	}
 }
 
 function referenceLine(item: Case, reference: Reference): string {
