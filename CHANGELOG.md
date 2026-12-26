@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-26
+
 ### Breaking Changes
 
 - Required a non-empty `note` on every `evidence_files[]` and `evidence_quotes[]` entry explaining what the excerpt shows and how it supports the decision.
