@@ -14,6 +14,7 @@ const roleSchema = z.object({ role: z.string() });
 const itemSchema = z.object({ role: z.string(), label: z.array(z.object({ t: z.string(), s: z.string().optional() })) });
 
 const OPTION_ROLES: readonly string[] = ["omp.ask.option", "omp.ask.check"];
+const FRAME_ROLES: readonly string[] = ["omp.dock.dialog"];
 
 const CHECKBOX_FORM =
 	'<form><fieldset><p>Which regions should serve the cache?</p><label><input type="checkbox" name="regions" value="EU"><strong>EU</strong><br><em>Tradeoff: Closer to the users.</em></label><label><input type="checkbox" name="regions" value="US"><strong>US</strong><br><em>Tradeoff: Closer to the servers.</em></label></fieldset></form>';
@@ -161,8 +162,11 @@ async function styledRoles(): Promise<string[]> {
 }
 
 describe("the stylesheet against the host's drawing of an ask", () => {
-	it("styles only roles drawn by the ask options or rule-review card", async () => {
-		const drawn = new Set([radio.main, checkbox.main, ruleReview].flatMap((root) => wireNodes(root).flatMap((node) => roleOf(node) ?? [])));
+	it("styles only roles drawn by the ask form, the host frame around it or the rule-review card", async () => {
+		const drawn = new Set([
+			...FRAME_ROLES,
+			...[radio.main, checkbox.main, ruleReview].flatMap((root) => wireNodes(root).flatMap((node) => roleOf(node) ?? [])),
+		]);
 		expect((await styledRoles()).filter((role) => !drawn.has(role))).toEqual([]);
 	});
 

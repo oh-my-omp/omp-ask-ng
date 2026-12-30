@@ -184,6 +184,7 @@ export const TERN_STYLES: Substitution = {
 	blindSpots: [
 		"data-role as Tern writes it on the page's elements",
 		"the option's label as the item's second child, with each span a child of it",
+		"the omp.dock.dialog column the host's frame puts around the form over the composer, and the form scrolling inside it",
 	],
 	seenIn: ["tern-window"],
 };
