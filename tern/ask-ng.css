@@ -2,6 +2,22 @@
 	display: block;
 }
 
+[data-role='omp.dock.dialog'] > [data-role='omp.ask.card'] {
+	max-height: 60vh;
+}
+
+[data-role='omp.dock.dialog'] > [data-role='omp.ask.card'] > * {
+	flex-shrink: 0;
+}
+
+[data-role='omp.dock.dialog'] > [data-role='omp.ask.card'] > [data-role='omp.ask.card.body'] {
+	flex: 0 1 auto;
+	min-height: 0;
+	overflow-x: hidden;
+	overflow-y: auto;
+	overscroll-behavior-y: contain;
+}
+
 [data-role='omp.ask.rules.candidate'] {
 	max-height: 220px;
 	overflow-y: auto;
