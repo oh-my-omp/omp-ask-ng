@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Updated the shared copy of `host-stub.ts` to oh-my-omp/shared@c96d107.
+
 ### Fixed
 
 - Fixed long ask forms being cut off and unable to scroll in Tern with omp 19.9.0 and later: the questions now scroll above Cancel and Submit, which stay in view.
